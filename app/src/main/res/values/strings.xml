@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Cadence</string>
+    <string name="keyboard_name">Cadence Voice Keyboard</string>
+    <string name="subtype_generic">Cadence Voice Typing</string>
+</resources>

@@ -1,0 +1,24 @@
+.gradle/
+.idea/
+*.iml
+local.properties
+**/build/
+*.apk
+*.aab
+*.ap_
+captures/
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+
+# ADB debug dumps (keep curated audit_screenshots/)
+/screen_*.png
+/test_*.png
+/step_*.png
+/current_screen.png
+/ui_dump*.xml
+/dump*.xml
+/dump_*.xml
+audit_screenshots/*.xml
+audit_screenshots/flows/*.xml
