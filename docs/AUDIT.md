@@ -63,7 +63,7 @@ Legend: **Fixed** = done on this branch. **Open** = needs a decision or your lap
 | D1 | Board was 3 rows (~206dp), 8 controls, two dropdown pills; not the Gemini-Live simplicity you want. | Redesigned: 2 rows (~132dp), one options chip, undo/redo, cancel while listening. See `docs/DESIGN.md` |
 | D2 | Motion: a thin line wave; no gradient energy, no direction, no voice ripple. | New "Dusk" motion: flowing gradient, radial voice ripple, sharp-edged writing comet, edge glow, commit bloom. `ui/keyboard/DuskMotion.kt` |
 | D3 | Logo: abstract C + capsule, teal; no themed-icon (monochrome) layer. | New mark + monochrome layer. `docs/brand/LOGO.md` |
-| D4 | Settings screen keeps the older look (works, not redesigned). | **Open:** follow-up task (Antigravity) to restyle Settings in Dusk |
+| D4 | Settings screen keeps the older look (works, not redesigned). | Fixed: restyled in Dusk (`CadenceTheme` tokens, flat single-column layout, 48dp targets, System/Light/Dark, TalkBack labels) |
 
 ## Repo (KISS)
 
