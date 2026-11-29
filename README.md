@@ -21,7 +21,7 @@
    - **On phone:** tap it and download the offline English model (~40 MB, once).
    - **Groq / Gemini:** paste a free key from [Groq Console](https://console.groq.com/keys) or [Google AI Studio](https://aistudio.google.com/app/apikey).
 
-Android 8.0 or newer. APK ~18 MB (includes the offline speech engine; the model itself downloads on demand).
+Android 8.0 or newer. APK ~11 MB (includes the offline speech engine; the model itself downloads on demand).
 
 ## Use
 
