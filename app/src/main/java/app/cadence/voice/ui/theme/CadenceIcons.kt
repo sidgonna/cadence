@@ -7,7 +7,7 @@ import app.cadence.voice.R
 object CadenceIcons {
     val Gemini = R.drawable.ic_sparkle
     val Groq = R.drawable.ic_bolt
-    val Local = R.drawable.ic_memory
+    val Local = R.drawable.ic_phone
     val Settings = R.drawable.ic_settings
     val Mic = R.drawable.ic_mic
     val Translate = R.drawable.ic_translate

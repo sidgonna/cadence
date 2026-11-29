@@ -21,7 +21,7 @@ Read first: `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/THREAT_MODEL.md`.
 | Read animation phases in the draw phase only (lambdas), never as composition state per frame | Avoids recomposing every frame |
 | No motion while idle; respect Reduce motion (`ANIMATOR_DURATION_SCALE == 0`) | Battery, accessibility |
 | Every control ≥ 48dp, has a TalkBack label and role | Accessibility |
-| Icons: custom vectors in `res/drawable/` only (Material Symbols paths, Apache-2.0); no emoji as icons | APK size, OEM rendering |
+| Icons: only the Cadence set in `res/drawable/`, added through `docs/brand/icons/build_icons.py` (spec in `docs/brand/ICONS.md`); no emoji or icon libraries | One look, APK size, OEM rendering |
 | No analytics, ads, crash SDKs, or Cadence backend | Privacy promise in `PRIVACY.md` |
 | Don't claim the APK is < 5 MB while Vosk native libs ship | Honesty |
 
