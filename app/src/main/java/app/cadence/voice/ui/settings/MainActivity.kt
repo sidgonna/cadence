@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -61,7 +62,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
@@ -116,6 +116,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -1331,7 +1333,7 @@ private fun ThemeMenu(
 
 @Composable
 private fun CadenceSheet(
-    iconRes: Int,
+    iconRes: Int?,
     title: String,
     onDismiss: () -> Unit,
     confirmLabel: String,
@@ -1342,52 +1344,71 @@ private fun CadenceSheet(
     content: @Composable () -> Unit
 ) {
     val colors = LocalCadenceColors.current
-    AlertDialog(
+    // Own layout instead of AlertDialog: AlertDialog adds fixed 24dp gaps around the
+    // buttons, which made short sheets look tall. Here: 24 top/sides, 12 bottom.
+    Dialog(
         onDismissRequest = { if (dismissible) onDismiss() },
-        modifier = Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(28.dp)),
-        title = {
-            EnableDialogBlur()
+        properties = DialogProperties(
+            dismissOnBackPress = dismissible,
+            dismissOnClickOutside = dismissible,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        EnableDialogBlur()
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(colors.surfaceContainerLow)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(28.dp))
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.semantics(mergeDescendants = true) { heading() }
             ) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(24.dp)
-                )
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.textPrimary
                 )
             }
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) { content() }
-        },
-        dismissButton = if (showCancel) {
-            {
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Cancel", style = MaterialTheme.typography.titleMedium, color = colors.textSecondary)
+            Spacer(modifier = Modifier.height(20.dp))
+            content()
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(x = 12.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showCancel) {
+                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Cancel", style = MaterialTheme.typography.titleMedium, color = colors.textSecondary)
+                    }
+                }
+                TextButton(
+                    onClick = onConfirm,
+                    enabled = confirmEnabled,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(confirmLabel, style = MaterialTheme.typography.titleMedium, color = colors.accent)
                 }
             }
-        } else null,
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = confirmEnabled,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(confirmLabel, style = MaterialTheme.typography.titleMedium, color = colors.accent)
-            }
-        },
-        containerColor = colors.surfaceContainerLow,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp)
-    )
+        }
+    }
 }
 
 /** One aligned fact: 20dp icon in a fixed column, text beside it. */
@@ -1480,14 +1501,14 @@ private fun SheetLabel(text: String) {
 @Composable
 private fun SecurityDialog(onDismiss: () -> Unit) {
     CadenceSheet(
-        iconRes = CadenceIcons.Lock,
+        iconRes = null,
         title = "Security",
         onDismiss = onDismiss,
         confirmLabel = "Got it",
         onConfirm = onDismiss
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            SheetPoint(R.drawable.ic_visibility_off, "API keys are encrypted with Android Keystore.")
+            SheetPoint(R.drawable.ic_lock, "API keys are encrypted with Android Keystore.")
             SheetPoint(CadenceIcons.Mic, "Audio is wiped from memory after each take.")
             SheetPoint(CadenceIcons.Local, "Password and PIN fields stay on your phone.")
             SheetPoint(CadenceIcons.Groq, "No analytics. Audio goes straight to the engine you pick.")
