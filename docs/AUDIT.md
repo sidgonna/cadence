@@ -45,7 +45,7 @@ Legend: **Fixed** = done on this branch. **Open** = needs a decision or your lap
 | F9 | Low | Three separate OkHttp clients (3 pools, 3 thread pools). | [`GeminiApiClient.kt#L223`](https://github.com/sidgonna/cadence/blob/main/app/src/main/java/com/gemini/voicetype/api/GeminiApiClient.kt#L223), [`GroqApiClient.kt#L33`](https://github.com/sidgonna/cadence/blob/main/app/src/main/java/com/gemini/voicetype/api/GroqApiClient.kt#L33) | Fixed: `api/CadenceHttp.kt` shared core |
 | F10 | Low | Haptics setting stored but ignored by the keyboard. | [`PreferencesManager.kt#L174`](https://github.com/sidgonna/cadence/blob/main/app/src/main/java/com/gemini/voicetype/data/PreferencesManager.kt#L174) | Fixed |
 | F11 | Info | `targetSdk 34`: Google Play needs 35+ for new apps. GitHub-only release is fine. | [`build.gradle.kts#L13`](https://github.com/sidgonna/cadence/blob/main/app/build.gradle.kts#L13) | **Open:** only if you go to Play Store |
-| F12 | Info | Package id `com.gemini.voicetype` uses Google's product name; Play may reject it as implying affiliation. Changing it later breaks updates. | [`build.gradle.kts#L11`](https://github.com/sidgonna/cadence/blob/main/app/build.gradle.kts#L11) | **Open — your call** before the first public APK (see PR) |
+| F12 | Info | Package id `com.gemini.voicetype` uses Google's product name; Play may reject it as implying affiliation. Changing it later breaks updates. | [`build.gradle.kts#L11`](https://github.com/sidgonna/cadence/blob/main/app/build.gradle.kts#L11) | Fixed: renamed to `app.cadence.voice` (owner decision, 29 Nov 2026) |
 
 ## Accessibility
 

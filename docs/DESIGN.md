@@ -1,6 +1,6 @@
 # Cadence design system ("Dusk")
 
-Runtime source of truth: `app/src/main/java/com/gemini/voicetype/ui/theme/Color.kt` and `Theme.kt`.
+Runtime source of truth: `app/src/main/java/app/cadence/voice/ui/theme/Color.kt` and `Theme.kt`.
 Motion code: `ui/keyboard/DuskMotion.kt`. Board layout: `ui/keyboard/VoiceKeyboardScreen.kt`.
 
 ## 1. Principles

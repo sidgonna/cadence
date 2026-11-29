@@ -1,6 +1,6 @@
 # AGENTS.md — rules for AI agents working on Cadence
 
-Cadence is an Android **voice keyboard (IME)**: speak, text is committed into the focused field via `InputConnection`. Not a chatbot, not QWERTY. Package/namespace `com.gemini.voicetype` (do not rename without an explicit decision).
+Cadence is an Android **voice keyboard (IME)**: speak, text is committed into the focused field via `InputConnection`. Not a chatbot, not QWERTY. Package/namespace `app.cadence.voice` (chosen 29 Nov 2026; never change it after a public release, it breaks updates).
 
 Read first: `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/THREAT_MODEL.md`.
 

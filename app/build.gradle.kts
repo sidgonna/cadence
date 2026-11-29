@@ -14,11 +14,11 @@ val keystoreProps = Properties().apply {
 val hasReleaseKey = keystoreProps.getProperty("storeFile") != null
 
 android {
-    namespace = "com.gemini.voicetype"
+    namespace = "app.cadence.voice"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.gemini.voicetype"
+        applicationId = "app.cadence.voice"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

@@ -1,6 +1,6 @@
 # Cadence Voice IME — Threat Model
 
-**Product:** Cadence Voice IME (`com.gemini.voicetype`)  
+**Product:** Cadence Voice IME (`app.cadence.voice`)  
 **Scope:** On-device IME + mic capture + optional cloud STT (Gemini / Groq) + user-supplied API keys  
 **Authority:** Google-public Android + Play docs only  
 **Status:** Engineering source of truth. Updated 29 Nov 2026 after the audit.

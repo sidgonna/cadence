@@ -1,7 +1,7 @@
 # Cadence Voice Keyboard — Architecture
 
 **Product:** Cadence / Cadence Voice Keyboard  
-**Package:** `com.gemini.voicetype`  
+**Package:** `app.cadence.voice`  
 **Role:** System **voice Input Method (IME)** — speak into any app. Not a chatbot. Not QWERTY.  
 **Surfaces:** `InputMethodService` keyboard + companion settings `Activity`.
 
@@ -65,7 +65,7 @@ Keep **single `:app` module** unless a second binary or Play Feature Delivery is
 
 ```
 app/
-  src/main/java/com/gemini/voicetype/
+  src/main/java/app/cadence/voice/
     service/     GeminiInputMethodService
     domain/      TranscriptionRouter, DictationHistory, SmartSpacing
     ui/keyboard/ VoiceKeyboardScreen, DuskMotion, KeyboardModels
