@@ -277,7 +277,11 @@ class OnDeviceSttManager(private val context: Context) {
                 return@withContext false
             }
 
-            preloadModel()
+            // Prove the engine can actually open the model before saying "Installed".
+            if (!preloadModel()) {
+                onProgress(ModelState.Error("The model downloaded but could not start on this phone."))
+                return@withContext false
+            }
             onProgress(ModelState.Ready)
             true
         } catch (e: CancellationException) {
