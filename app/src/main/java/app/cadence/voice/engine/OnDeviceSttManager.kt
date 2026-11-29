@@ -2,7 +2,17 @@ package app.cadence.voice.engine
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.cadence.voice.api.CadenceHttp
 import okhttp3.Request
@@ -31,6 +41,58 @@ class OnDeviceSttManager(private val context: Context) {
         @Volatile
         private var sharedModel: Model? = null
         private val modelLock = Any()
+
+        // The download lives at app level, not in a dialog, so closing the sheet
+        // (or leaving Settings) never kills it. The UI just observes [downloadState].
+        private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile
+        private var downloadJob: Job? = null
+        private val _downloadState = MutableStateFlow<ModelState?>(null)
+        // Bumped on every start/cancel. A download only publishes state while its own
+        // generation is current, so a late progress tick from a cancelled job (still
+        // blocked in read()) can't overwrite the state the cancel just set.
+        private val stateLock = Any()
+        private var downloadGeneration = 0
+        private const val MAX_ATTEMPTS = 3
+    }
+
+    /** Latest download/install state, or null when no download has run in this process. */
+    val downloadState: StateFlow<ModelState?> get() = _downloadState.asStateFlow()
+
+    val isDownloading: Boolean get() = downloadJob?.isActive == true
+
+    /** Starts the model download in the background. No-op while one is already running. */
+    fun startDownload() {
+        synchronized(modelLock) {
+            if (downloadJob?.isActive == true) return
+            val generation = synchronized(stateLock) {
+                downloadGeneration++
+                _downloadState.value = ModelState.Downloading(0, 0f, 0f)
+                downloadGeneration
+            }
+            downloadJob = downloadScope.launch {
+                downloadAndInstallModel { state ->
+                    synchronized(stateLock) {
+                        if (generation == downloadGeneration) _downloadState.value = state
+                    }
+                }
+            }
+        }
+    }
+
+    /** Stops a running download and removes partial files. */
+    fun cancelDownload() {
+        val job = downloadJob
+        downloadJob = null
+        synchronized(stateLock) {
+            downloadGeneration++
+            _downloadState.value = if (isModelInstalled()) ModelState.Ready else ModelState.NotInstalled
+        }
+        job?.cancel()
+        // The cancelled job deletes its own partial files when it unwinds; clean up here too
+        // in case it never started writing.
+        File(context.cacheDir, "vosk_model_temp.zip").delete()
+        File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()
     }
 
     private val modelDir: File by lazy {
@@ -161,46 +223,60 @@ class OnDeviceSttManager(private val context: Context) {
         stagingDir.deleteRecursively()
 
         try {
-            val request = Request.Builder().url(MODEL_DOWNLOAD_URL).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    onProgress(ModelState.Error("Download failed: HTTP ${response.code}"))
-                    return@withContext false
-                }
-                val body = response.body ?: run {
-                    onProgress(ModelState.Error("Empty response from server"))
-                    return@withContext false
-                }
-                val totalBytes = body.contentLength()
-                if (totalBytes > MAX_DOWNLOAD_BYTES) {
-                    onProgress(ModelState.Error("Unexpected model size"))
-                    return@withContext false
-                }
-                body.byteStream().use { input ->
-                    FileOutputStream(tempZipFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var totalRead = 0L
-                        var lastUpdate = 0L
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            totalRead += n
-                            if (totalRead > MAX_DOWNLOAD_BYTES) throw java.io.IOException("Download too large")
-                            output.write(buffer, 0, n)
-                            val now = System.currentTimeMillis()
-                            if (now - lastUpdate > 150) {
-                                val percent = if (totalBytes > 0) ((totalRead * 100) / totalBytes).toInt() else -1
-                                onProgress(
-                                    ModelState.Downloading(
-                                        percent,
-                                        totalRead / (1024f * 1024f),
-                                        totalBytes / (1024f * 1024f)
-                                    )
-                                )
-                                lastUpdate = now
+            // A network switch (Wi-Fi to mobile) can drop the connection mid-download.
+            // Retry from the start a couple of times before giving up.
+            var attempt = 0
+            while (true) {
+                attempt++
+                try {
+                    val request = Request.Builder().url(MODEL_DOWNLOAD_URL).build()
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            onProgress(ModelState.Error("Download failed: HTTP ${response.code}"))
+                            return@withContext false
+                        }
+                        val body = response.body ?: run {
+                            onProgress(ModelState.Error("Empty response from server"))
+                            return@withContext false
+                        }
+                        val totalBytes = body.contentLength()
+                        if (totalBytes > MAX_DOWNLOAD_BYTES) {
+                            onProgress(ModelState.Error("Unexpected model size"))
+                            return@withContext false
+                        }
+                        body.byteStream().use { input ->
+                            FileOutputStream(tempZipFile).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                var totalRead = 0L
+                                var lastUpdate = 0L
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    totalRead += n
+                                    if (totalRead > MAX_DOWNLOAD_BYTES) throw java.io.IOException("Download too large")
+                                    output.write(buffer, 0, n)
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUpdate > 150) {
+                                        val percent = if (totalBytes > 0) ((totalRead * 100) / totalBytes).toInt() else -1
+                                        onProgress(
+                                            ModelState.Downloading(
+                                                percent,
+                                                totalRead / (1024f * 1024f),
+                                                totalBytes / (1024f * 1024f)
+                                            )
+                                        )
+                                        lastUpdate = now
+                                    }
+                                }
                             }
                         }
                     }
+                    break
+                } catch (e: java.io.IOException) {
+                    if (attempt >= MAX_ATTEMPTS || e.message == "Download too large") throw e
+                    tempZipFile.delete()
+                    delay(2000L * attempt)
                 }
             }
 
@@ -214,6 +290,7 @@ class OnDeviceSttManager(private val context: Context) {
                 }
             }
 
+            coroutineContext.ensureActive()
             onProgress(ModelState.Extracting)
             stagingDir.mkdirs()
             tempZipFile.inputStream().use { SafeUnzip.extractStrippingRoot(it, stagingDir) }
@@ -234,16 +311,36 @@ class OnDeviceSttManager(private val context: Context) {
                 return@withContext false
             }
 
-            preloadModel()
+            // Prove the engine can actually open the model before saying "Installed".
+            if (!preloadModel()) {
+                onProgress(ModelState.Error("The model downloaded but could not start on this phone."))
+                return@withContext false
+            }
             onProgress(ModelState.Ready)
             true
-        } catch (e: Exception) {
-            Log.e(TAG, "Model install failed: ${e.javaClass.simpleName}")
+        } catch (e: CancellationException) {
             tempZipFile.delete()
             stagingDir.deleteRecursively()
-            onProgress(ModelState.Error("Download failed. Check your connection and try again."))
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Model install failed: ${e.javaClass.simpleName}: ${e.message}")
+            tempZipFile.delete()
+            stagingDir.deleteRecursively()
+            onProgress(ModelState.Error(friendlyError(e)))
             false
         }
+    }
+
+    private fun friendlyError(e: Exception): String = when (e) {
+        is java.net.UnknownHostException -> "No internet connection. Connect and try again."
+        is java.net.SocketTimeoutException -> "The connection timed out. Try again."
+        is javax.net.ssl.SSLException -> "Secure connection to the model server failed. Try another network."
+        is java.io.IOException -> if (e.message?.contains("ENOSPC") == true || e.message?.contains("No space") == true) {
+            "Not enough storage. Free about 150 MB and try again."
+        } else {
+            "Download failed. Check your connection and try again."
+        }
+        else -> "Download failed. Check your connection and try again."
     }
 
     private fun looksLikeModel(dir: File): Boolean =
@@ -267,6 +364,13 @@ class OnDeviceSttManager(private val context: Context) {
      * Deletes the local on-device model to reclaim storage.
      */
     fun deleteModel(): Boolean {
+        val job = downloadJob
+        downloadJob = null
+        synchronized(stateLock) {
+            downloadGeneration++
+            _downloadState.value = ModelState.NotInstalled
+        }
+        job?.cancel()
         closeSharedModel()
         File(context.cacheDir, "vosk_model_temp.zip").delete()
         File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()

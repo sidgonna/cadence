@@ -3,6 +3,13 @@
 # --- 1. Vosk Kaldi On-Device Offline Speech-to-Text JNI ---
 -keep class org.vosk.** { *; }
 -dontwarn org.vosk.**
+# Vosk calls native code through JNA. JNA's native side looks up fields and methods
+# by name (Pointer.peer, Structure fields, callbacks), so R8 must not rename or strip them.
+# Without this the release build fails with "Can't obtain peer field ID for class com.sun.jna.Pointer".
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-dontwarn java.awt.**
+-dontwarn com.sun.jna.**
 -keepclasseswithmembernames class * {
     native <methods>;
 }
