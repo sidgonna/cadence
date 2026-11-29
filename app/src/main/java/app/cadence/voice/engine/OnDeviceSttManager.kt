@@ -2,7 +2,16 @@ package app.cadence.voice.engine
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.cadence.voice.api.CadenceHttp
 import okhttp3.Request
@@ -31,6 +40,38 @@ class OnDeviceSttManager(private val context: Context) {
         @Volatile
         private var sharedModel: Model? = null
         private val modelLock = Any()
+
+        // The download lives at app level, not in a dialog, so closing the sheet
+        // (or leaving Settings) never kills it. The UI just observes [downloadState].
+        private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile
+        private var downloadJob: Job? = null
+        private val _downloadState = MutableStateFlow<ModelState?>(null)
+    }
+
+    /** Latest download/install state, or null when no download has run in this process. */
+    val downloadState: StateFlow<ModelState?> get() = _downloadState.asStateFlow()
+
+    val isDownloading: Boolean get() = downloadJob?.isActive == true
+
+    /** Starts the model download in the background. No-op while one is already running. */
+    fun startDownload() {
+        synchronized(modelLock) {
+            if (downloadJob?.isActive == true) return
+            _downloadState.value = ModelState.Downloading(0, 0f, 0f)
+            downloadJob = downloadScope.launch {
+                downloadAndInstallModel { _downloadState.value = it }
+            }
+        }
+    }
+
+    /** Stops a running download and removes partial files. */
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        File(context.cacheDir, "vosk_model_temp.zip").delete()
+        File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()
+        _downloadState.value = if (isModelInstalled()) ModelState.Ready else ModelState.NotInstalled
     }
 
     private val modelDir: File by lazy {
@@ -182,6 +223,7 @@ class OnDeviceSttManager(private val context: Context) {
                         var totalRead = 0L
                         var lastUpdate = 0L
                         while (true) {
+                            coroutineContext.ensureActive()
                             val n = input.read(buffer)
                             if (n < 0) break
                             totalRead += n
@@ -214,6 +256,7 @@ class OnDeviceSttManager(private val context: Context) {
                 }
             }
 
+            coroutineContext.ensureActive()
             onProgress(ModelState.Extracting)
             stagingDir.mkdirs()
             tempZipFile.inputStream().use { SafeUnzip.extractStrippingRoot(it, stagingDir) }
@@ -237,13 +280,29 @@ class OnDeviceSttManager(private val context: Context) {
             preloadModel()
             onProgress(ModelState.Ready)
             true
-        } catch (e: Exception) {
-            Log.e(TAG, "Model install failed: ${e.javaClass.simpleName}")
+        } catch (e: CancellationException) {
             tempZipFile.delete()
             stagingDir.deleteRecursively()
-            onProgress(ModelState.Error("Download failed. Check your connection and try again."))
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Model install failed: ${e.javaClass.simpleName}: ${e.message}")
+            tempZipFile.delete()
+            stagingDir.deleteRecursively()
+            onProgress(ModelState.Error(friendlyError(e)))
             false
         }
+    }
+
+    private fun friendlyError(e: Exception): String = when (e) {
+        is java.net.UnknownHostException -> "No internet connection. Connect and try again."
+        is java.net.SocketTimeoutException -> "The connection timed out. Try again."
+        is javax.net.ssl.SSLException -> "Secure connection to the model server failed. Try another network."
+        is java.io.IOException -> if (e.message?.contains("ENOSPC") == true || e.message?.contains("No space") == true) {
+            "Not enough storage. Free about 150 MB and try again."
+        } else {
+            "Download failed. Check your connection and try again."
+        }
+        else -> "Download failed. Check your connection and try again."
     }
 
     private fun looksLikeModel(dir: File): Boolean =
@@ -267,6 +326,9 @@ class OnDeviceSttManager(private val context: Context) {
      * Deletes the local on-device model to reclaim storage.
      */
     fun deleteModel(): Boolean {
+        downloadJob?.cancel()
+        downloadJob = null
+        _downloadState.value = ModelState.NotInstalled
         closeSharedModel()
         File(context.cacheDir, "vosk_model_temp.zip").delete()
         File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()

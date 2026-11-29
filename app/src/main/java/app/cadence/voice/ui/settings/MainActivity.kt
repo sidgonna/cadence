@@ -81,7 +81,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,7 +134,6 @@ import app.cadence.voice.ui.theme.CadenceOnAccent
 import app.cadence.voice.ui.theme.CadenceTheme
 import app.cadence.voice.ui.theme.LocalCadenceColors
 import java.util.Locale
-import kotlinx.coroutines.launch
 
 enum class ProviderConfigType {
     NONE, GEMINI, GROQ, ON_DEVICE
@@ -236,6 +236,10 @@ fun SettingsScreen(
     var testText by remember { mutableStateOf("") }
 
     var isModelInstalled by remember { mutableStateOf(onDeviceSttManager.isModelInstalled()) }
+    val downloadState by onDeviceSttManager.downloadState.collectAsState()
+    LaunchedEffect(downloadState) {
+        isModelInstalled = onDeviceSttManager.isModelInstalled()
+    }
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -594,7 +598,12 @@ fun SettingsScreen(
 
                 EngineListRow(
                     title = "On-device speech",
-                    subtitle = if (isModelInstalled) {
+                    subtitle = if (downloadState is OnDeviceSttManager.ModelState.Downloading) {
+                        val p = (downloadState as OnDeviceSttManager.ModelState.Downloading).progressPercent
+                        if (p > 0) "Downloading $p%" else "Downloading…"
+                    } else if (downloadState is OnDeviceSttManager.ModelState.Extracting) {
+                        "Installing…"
+                    } else if (isModelInstalled) {
                         if (isOnDeviceActive) "Vosk · On phone" else "Ready"
                     } else {
                         "Download model"
@@ -752,9 +761,6 @@ fun SettingsScreen(
                 OnDeviceConfigDialog(
                     manager = onDeviceSttManager,
                     isInstalled = isModelInstalled,
-                    onModelInstalledChanged = { installed ->
-                        isModelInstalled = installed
-                    },
                     onDismiss = { activeConfigDialog = ProviderConfigType.NONE }
                 )
             }
@@ -1341,6 +1347,8 @@ private fun CadenceSheet(
     confirmEnabled: Boolean = true,
     dismissible: Boolean = true,
     showCancel: Boolean = false,
+    secondaryLabel: String? = null,
+    onSecondary: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     val colors = LocalCadenceColors.current
@@ -1394,6 +1402,11 @@ private fun CadenceSheet(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (secondaryLabel != null) {
+                    TextButton(onClick = onSecondary, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(secondaryLabel, style = MaterialTheme.typography.titleMedium, color = colors.textSecondary)
+                    }
+                }
                 if (showCancel) {
                     TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Cancel", style = MaterialTheme.typography.titleMedium, color = colors.textSecondary)
@@ -1711,17 +1724,20 @@ private fun GroqConfigDialog(
 private fun OnDeviceConfigDialog(
     manager: OnDeviceSttManager,
     isInstalled: Boolean,
-    onModelInstalledChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalCadenceColors.current
-    val coroutineScope = rememberCoroutineScope()
-    var currentInstalled by remember { mutableStateOf(isInstalled) }
-    var modelState by remember {
-        mutableStateOf<OnDeviceSttManager.ModelState>(
-            if (isInstalled) OnDeviceSttManager.ModelState.Ready else OnDeviceSttManager.ModelState.NotInstalled
-        )
+    val observed by manager.downloadState.collectAsState()
+    // The download runs at app level; this sheet only shows it. Closing never stops it.
+    val modelState: OnDeviceSttManager.ModelState = when {
+        observed is OnDeviceSttManager.ModelState.Downloading ||
+            observed is OnDeviceSttManager.ModelState.Extracting ||
+            observed is OnDeviceSttManager.ModelState.Error -> observed!!
+        isInstalled -> OnDeviceSttManager.ModelState.Ready
+        else -> OnDeviceSttManager.ModelState.NotInstalled
     }
+    val currentInstalled = isInstalled && modelState !is OnDeviceSttManager.ModelState.Downloading &&
+        modelState !is OnDeviceSttManager.ModelState.Extracting
     val isBusy = modelState is OnDeviceSttManager.ModelState.Downloading ||
         modelState is OnDeviceSttManager.ModelState.Extracting
 
@@ -1729,10 +1745,11 @@ private fun OnDeviceConfigDialog(
         iconRes = CadenceIcons.Local,
         title = "On-device speech",
         onDismiss = onDismiss,
-        confirmLabel = "Close",
+        confirmLabel = if (isBusy) "Hide" else "Close",
         onConfirm = onDismiss,
-        confirmEnabled = !isBusy,
-        dismissible = !isBusy
+        showCancel = false,
+        secondaryLabel = if (modelState is OnDeviceSttManager.ModelState.Downloading) "Stop download" else null,
+        onSecondary = { manager.cancelDownload() }
     ) {
         SheetNote("Works offline. Audio never leaves your phone.")
         Spacer(modifier = Modifier.height(16.dp))
@@ -1768,12 +1785,7 @@ private fun OnDeviceConfigDialog(
 
             if (currentInstalled) {
                 IconButton(
-                    onClick = {
-                        manager.deleteModel()
-                        currentInstalled = false
-                        onModelInstalledChanged(false)
-                        modelState = OnDeviceSttManager.ModelState.NotInstalled
-                    },
+                    onClick = { manager.deleteModel() },
                     modifier = Modifier
                         .size(48.dp)
                         .semantics(mergeDescendants = true) {
@@ -1796,17 +1808,7 @@ private fun OnDeviceConfigDialog(
                         .background(colors.selectedPillBackground)
                         .clickable(
                             role = Role.Button,
-                            onClick = {
-                                coroutineScope.launch {
-                                    manager.downloadAndInstallModel { state ->
-                                        modelState = state
-                                        if (state is OnDeviceSttManager.ModelState.Ready) {
-                                            currentInstalled = true
-                                            onModelInstalledChanged(true)
-                                        }
-                                    }
-                                }
-                            }
+                            onClick = { manager.startDownload() }
                         )
                         .semantics(mergeDescendants = true) {
                             contentDescription = "Download offline English model"
