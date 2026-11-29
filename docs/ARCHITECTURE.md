@@ -133,7 +133,7 @@ Also listed in `AGENTS.md`.
 | Modules | Single `:app` |
 | ABIs | `arm64-v8a` only |
 | R8 | Release minify + shrink on |
-| Size | ~**18.6 MB** with Vosk — **do not claim &lt;5 MB while Vosk is present** |
+| Size | ~**11 MB** release APK with Vosk (10.6 MiB, 29 Nov 2026) — **do not claim &lt;5 MB while Vosk is present** |
 | Signing | Local `keystore.properties` (git-ignored); falls back to debug key when absent |
 | min/target | minSdk 26, compile/target 34 (track Play target API 36 gate) |
 | Network | HTTPS only, one shared OkHttp pool; `INTERNET` + `RECORD_AUDIO` + `VIBRATE` |

@@ -7,7 +7,7 @@ Read first: `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/THREAT_MODEL.md`.
 ## Every change: Simple, Fast, Safe
 
 1. **Simple** — fewest controls that do the job. No nested cards, no status spam, no debug chrome. Extra UI goes in in-tree overlays.
-2. **Fast** — IME opens instantly, draws smoothly, APK stays ~18 MB. Never add `material-icons-extended`.
+2. **Fast** — IME opens instantly, draws smoothly, APK stays ~11 MB (release build 29 Nov 2026: 10.6 MiB); never let it grow without a reason. Never add `material-icons-extended`.
 3. **Safe** — voice and keys are sensitive. See the security rules below.
 
 ## Hard rules (do not undo)
