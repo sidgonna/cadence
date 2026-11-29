@@ -338,6 +338,11 @@ fun SettingsScreen(
                                 color = colors.textPrimary
                             )
                             Text(
+                                "Password fields always stay on this phone.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary
+                            )
+                            Text(
                                 "No analytics. Direct TLS to the engine you pick.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textPrimary
@@ -695,6 +700,18 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .height(115.dp)
                 )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            TextButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sidgonna/cadence/blob/main/PRIVACY.md"))
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Privacy policy", color = colors.accent, fontSize = 13.sp)
             }
 
             Spacer(modifier = Modifier.height(32.dp))
@@ -1081,7 +1098,7 @@ private fun GeminiConfigDialog(
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     visualTransformation = if (isKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 6.dp)) {
                             Box(
@@ -1132,6 +1149,13 @@ private fun GeminiConfigDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "When this engine is on, each recording is sent to Google (Gemini API) to turn it into text, using your own key. Password fields never leave the phone.",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = colors.textSecondary
+                )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 TextButton(
@@ -1213,7 +1237,7 @@ private fun GroqConfigDialog(
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     visualTransformation = if (isKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 6.dp)) {
                             Box(
@@ -1264,6 +1288,13 @@ private fun GroqConfigDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "When this engine is on, each recording is sent to Groq to turn it into text, using your own key. Password fields never leave the phone.",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = colors.textSecondary
+                )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 TextButton(

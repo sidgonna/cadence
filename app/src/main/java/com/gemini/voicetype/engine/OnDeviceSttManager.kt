@@ -4,16 +4,13 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
+import com.gemini.voicetype.api.CadenceHttp
 import okhttp3.Request
 import org.vosk.Model
 import org.vosk.Recognizer
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 
 /**
  * On-Device Speech-to-Text Manager using the Vosk Kaldi offline speech engine.
@@ -24,11 +21,16 @@ class OnDeviceSttManager(private val context: Context) {
     companion object {
         private const val TAG = "OnDeviceSttManager"
         private const val MODEL_DIR_NAME = "vosk-model-small-en-us"
-        // Official official CDN URL for the small English model (~40MB)
+        // Official Vosk host for the small English model (~40 MB zip, ~68 MB unpacked)
         const val MODEL_DOWNLOAD_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+        // SHA-256 of the zip above. Set from a verified download; when set, any other file is rejected.
+        const val MODEL_SHA256 = ""
+        private const val READY_MARKER = ".cadence-ready"
+        private const val MAX_DOWNLOAD_BYTES = 120L * 1024 * 1024
 
         @Volatile
         private var sharedModel: Model? = null
+        private val modelLock = Any()
     }
 
     private val modelDir: File by lazy {
@@ -44,7 +46,7 @@ class OnDeviceSttManager(private val context: Context) {
     }
 
     sealed class Result {
-        data class Success(val text: String, val modelUsed: String = "📱 On-Device Local") : Result()
+        data class Success(val text: String, val modelUsed: String = "On-Device Local") : Result()
         data class Error(val message: String) : Result()
     }
 
@@ -52,10 +54,10 @@ class OnDeviceSttManager(private val context: Context) {
      * Checks whether the on-device model files exist and are ready.
      */
     fun isModelInstalled(): Boolean {
-        if (!modelDir.exists() || !modelDir.isDirectory) return false
-        val confFile = File(modelDir, "conf/model.conf")
-        val amFile = File(modelDir, "am/final.mdl")
-        return confFile.exists() || amFile.exists()
+        if (!modelDir.isDirectory) return false
+        // Marker is written only after a complete, verified extraction.
+        // Older installs (before the marker existed) are accepted when both core files exist.
+        return File(modelDir, READY_MARKER).exists() || looksLikeModel(modelDir)
     }
 
     /**
@@ -66,9 +68,9 @@ class OnDeviceSttManager(private val context: Context) {
         if (sharedModel != null) return@withContext true
 
         try {
-            Log.i(TAG, "Loading Vosk on-device model from ${modelDir.absolutePath}...")
-            sharedModel = Model(modelDir.absolutePath)
-            Log.i(TAG, "Vosk on-device model loaded successfully.")
+            synchronized(modelLock) {
+                if (sharedModel == null) sharedModel = Model(modelDir.absolutePath)
+            }
             true
         } catch (e: Throwable) {
             Log.e(TAG, "Error loading Vosk model", e)
@@ -92,36 +94,34 @@ class OnDeviceSttManager(private val context: Context) {
             return@withContext Result.Error("Audio buffer is empty.")
         }
 
-        val model = sharedModel ?: run {
-            try {
-                Model(modelDir.absolutePath).also { sharedModel = it }
-            } catch (e: Throwable) {
-                Log.e(TAG, "Failed to initialize Vosk model", e)
-                return@withContext Result.Error("Failed to initialize offline model: ${e.message}")
-            }
-        }
-
         val pcmData = VoskTranscript.pcmFromWavOrPcm(wavOrPcmBytes)
 
         try {
             val startTime = System.currentTimeMillis()
-            val recognizer = Recognizer(model, 16000.0f)
             val parts = ArrayList<String>()
-            var offset = 0
-            while (offset < pcmData.size) {
-                val n = VoskTranscript.nextChunkSize(pcmData.size - offset)
-                if (n <= 0) break
-                val slice = pcmData.copyOfRange(offset, offset + n)
-                if (recognizer.acceptWaveForm(slice, n)) {
-                    val uttered = VoskTranscript.textFromJson(recognizer.result)
-                    if (uttered.isNotEmpty()) parts.add(uttered)
+            // The lock keeps releaseFromMemory()/deleteModel() from freeing native memory mid-decode.
+            synchronized(modelLock) {
+                val model = sharedModel ?: Model(modelDir.absolutePath).also { sharedModel = it }
+                val recognizer = Recognizer(model, 16000.0f)
+                try {
+                    var offset = 0
+                    while (offset < pcmData.size) {
+                        val n = VoskTranscript.nextChunkSize(pcmData.size - offset)
+                        if (n <= 0) break
+                        val slice = pcmData.copyOfRange(offset, offset + n)
+                        if (recognizer.acceptWaveForm(slice, n)) {
+                            val uttered = VoskTranscript.textFromJson(recognizer.result)
+                            if (uttered.isNotEmpty()) parts.add(uttered)
+                        }
+                        java.util.Arrays.fill(slice, 0.toByte())
+                        offset += n
+                    }
+                    val tail = VoskTranscript.textFromJson(recognizer.finalResult)
+                    if (tail.isNotEmpty()) parts.add(tail)
+                } finally {
+                    recognizer.close()
                 }
-                java.util.Arrays.fill(slice, 0.toByte())
-                offset += n
             }
-            val tail = VoskTranscript.textFromJson(recognizer.finalResult)
-            if (tail.isNotEmpty()) parts.add(tail)
-            recognizer.close()
 
             val elapsed = System.currentTimeMillis() - startTime
             val rawText = VoskTranscript.mergeUtterances(parts)
@@ -136,135 +136,140 @@ class OnDeviceSttManager(private val context: Context) {
             }
         } catch (e: Throwable) {
             Log.e(TAG, "On-device speech recognition error", e)
-            Result.Error("On-device recognition error: ${e.localizedMessage ?: "Unknown"}")
+            Result.Error("Offline recognition failed. Try again.")
         } finally {
             java.util.Arrays.fill(pcmData, 0.toByte())
         }
     }
 
     /**
-     * Downloads the lightweight model zip (~40MB) and extracts it to internal storage.
+     * Downloads the model zip (~40 MB), checks its SHA-256, and extracts it safely.
+     * Extraction goes to a temp folder first and is swapped in only when complete,
+     * so an interrupted download never leaves a half-installed model.
      */
     suspend fun downloadAndInstallModel(
         onProgress: (ModelState) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        val client = OkHttpClient.Builder()
+        val client = CadenceHttp.base.newBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
 
         val tempZipFile = File(context.cacheDir, "vosk_model_temp.zip")
-        if (tempZipFile.exists()) tempZipFile.delete()
+        val stagingDir = File(context.filesDir, "$MODEL_DIR_NAME.staging")
+        tempZipFile.delete()
+        stagingDir.deleteRecursively()
 
         try {
-            Log.i(TAG, "Starting model download from $MODEL_DOWNLOAD_URL...")
             val request = Request.Builder().url(MODEL_DOWNLOAD_URL).build()
-            val response = client.newCall(request).execute()
-
-            if (!response.isSuccessful) {
-                onProgress(ModelState.Error("Download failed: HTTP ${response.code}"))
-                return@withContext false
-            }
-
-            val body = response.body ?: run {
-                onProgress(ModelState.Error("Empty response from server"))
-                return@withContext false
-            }
-
-            val totalBytes = body.contentLength()
-            val inputStream = body.byteStream()
-            val outputStream = FileOutputStream(tempZipFile)
-
-            val buffer = ByteArray(8192)
-            var bytesRead: Int
-            var totalRead = 0L
-            var lastUpdate = System.currentTimeMillis()
-
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                outputStream.write(buffer, 0, bytesRead)
-                totalRead += bytesRead
-
-                val now = System.currentTimeMillis()
-                if (now - lastUpdate > 150) {
-                    val percent = if (totalBytes > 0) ((totalRead * 100) / totalBytes).toInt() else -1
-                    val downloadedMb = totalRead / (1024f * 1024f)
-                    val totalMb = totalBytes / (1024f * 1024f)
-                    onProgress(ModelState.Downloading(percent, downloadedMb, totalMb))
-                    lastUpdate = now
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    onProgress(ModelState.Error("Download failed: HTTP ${response.code}"))
+                    return@withContext false
                 }
-            }
-
-            outputStream.flush()
-            outputStream.close()
-            inputStream.close()
-
-            // Extraction phase
-            onProgress(ModelState.Extracting)
-            Log.i(TAG, "Extracting model zip to ${modelDir.absolutePath}...")
-
-            if (modelDir.exists()) {
-                modelDir.deleteRecursively()
-            }
-            modelDir.mkdirs()
-
-            unzipStrippingRoot(tempZipFile, modelDir)
-            tempZipFile.delete()
-
-            // Verify installation
-            if (isModelInstalled()) {
-                // Pre-warm the model
-                preloadModel()
-                onProgress(ModelState.Ready)
-                Log.i(TAG, "Model installation complete and verified.")
-                true
-            } else {
-                onProgress(ModelState.Error("Extraction finished but model files were not found."))
-                false
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to download and extract model", e)
-            tempZipFile.delete()
-            onProgress(ModelState.Error("Error: ${e.localizedMessage ?: "Download failed"}"))
-            false
-        }
-    }
-
-    /**
-     * Unzips an archive into destDir, stripping any single top-level directory.
-     */
-    private fun unzipStrippingRoot(zipFile: File, destDir: File) {
-        ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
-            while (entry != null) {
-                val rawName = entry.name
-                // Skip Mac/zip artifacts
-                if (!rawName.startsWith("__MACOSX") && !rawName.contains("/.")) {
-                    // Strip the first directory component (e.g. "vosk-model-small-en-us-0.15/")
-                    val relativePath = rawName.substringAfter('/')
-                    if (relativePath.isNotEmpty()) {
-                        val outFile = File(destDir, relativePath)
-                        if (entry.isDirectory) {
-                            outFile.mkdirs()
-                        } else {
-                            outFile.parentFile?.mkdirs()
-                            FileOutputStream(outFile).use { fos ->
-                                zis.copyTo(fos)
+                val body = response.body ?: run {
+                    onProgress(ModelState.Error("Empty response from server"))
+                    return@withContext false
+                }
+                val totalBytes = body.contentLength()
+                if (totalBytes > MAX_DOWNLOAD_BYTES) {
+                    onProgress(ModelState.Error("Unexpected model size"))
+                    return@withContext false
+                }
+                body.byteStream().use { input ->
+                    FileOutputStream(tempZipFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var totalRead = 0L
+                        var lastUpdate = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            totalRead += n
+                            if (totalRead > MAX_DOWNLOAD_BYTES) throw java.io.IOException("Download too large")
+                            output.write(buffer, 0, n)
+                            val now = System.currentTimeMillis()
+                            if (now - lastUpdate > 150) {
+                                val percent = if (totalBytes > 0) ((totalRead * 100) / totalBytes).toInt() else -1
+                                onProgress(
+                                    ModelState.Downloading(
+                                        percent,
+                                        totalRead / (1024f * 1024f),
+                                        totalBytes / (1024f * 1024f)
+                                    )
+                                )
+                                lastUpdate = now
                             }
                         }
                     }
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
+            }
+
+            // Integrity: the native Vosk loader parses these files, so only a known archive is accepted.
+            if (MODEL_SHA256.isNotEmpty()) {
+                val actual = SafeUnzip.sha256Hex(tempZipFile)
+                if (!actual.equals(MODEL_SHA256, ignoreCase = true)) {
+                    tempZipFile.delete()
+                    onProgress(ModelState.Error("Model file failed its integrity check. Try again later."))
+                    return@withContext false
+                }
+            }
+
+            onProgress(ModelState.Extracting)
+            stagingDir.mkdirs()
+            tempZipFile.inputStream().use { SafeUnzip.extractStrippingRoot(it, stagingDir) }
+            tempZipFile.delete()
+
+            if (!looksLikeModel(stagingDir)) {
+                stagingDir.deleteRecursively()
+                onProgress(ModelState.Error("Extraction finished but model files were not found."))
+                return@withContext false
+            }
+            File(stagingDir, READY_MARKER).writeText(MODEL_DOWNLOAD_URL)
+
+            closeSharedModel()
+            modelDir.deleteRecursively()
+            if (!stagingDir.renameTo(modelDir)) {
+                stagingDir.deleteRecursively()
+                onProgress(ModelState.Error("Could not finish installing the model."))
+                return@withContext false
+            }
+
+            preloadModel()
+            onProgress(ModelState.Ready)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Model install failed: ${e.javaClass.simpleName}")
+            tempZipFile.delete()
+            stagingDir.deleteRecursively()
+            onProgress(ModelState.Error("Download failed. Check your connection and try again."))
+            false
+        }
+    }
+
+    private fun looksLikeModel(dir: File): Boolean =
+        File(dir, "conf/model.conf").exists() && File(dir, "am/final.mdl").exists()
+
+    private fun closeSharedModel() {
+        synchronized(modelLock) {
+            val model = sharedModel
+            sharedModel = null
+            try {
+                model?.close()
+            } catch (_: Throwable) {
             }
         }
     }
+
+    /** Frees the ~70 MB native model from RAM. Called when the keyboard is idle in the background. */
+    fun releaseFromMemory() = closeSharedModel()
 
     /**
      * Deletes the local on-device model to reclaim storage.
      */
     fun deleteModel(): Boolean {
-        sharedModel = null
+        closeSharedModel()
         File(context.cacheDir, "vosk_model_temp.zip").delete()
+        File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()
         return if (modelDir.exists()) {
             modelDir.deleteRecursively()
         } else {

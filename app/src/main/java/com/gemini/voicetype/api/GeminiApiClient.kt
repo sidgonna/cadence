@@ -4,14 +4,13 @@ import android.util.Base64
 import android.util.Log
 import com.gemini.voicetype.data.TranscriptionMode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -220,14 +219,15 @@ class GeminiApiClient {
     }
 
     // High-performance OkHttpClient configured for low-latency mobile voice typing
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+    // Shares CadenceHttp's single connection pool. Read timeout covers long takes (up to 3 min of audio).
+    private val httpClient: OkHttpClient = CadenceHttp.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var lastPrewarmMs = 0L
 
     sealed class Result {
         data class Success(val text: String, val modelUsed: String) : Result()
@@ -238,19 +238,20 @@ class GeminiApiClient {
      * Pre-warms the HTTP/2 TLS socket asynchronously when keyboard becomes visible.
      * Eliminates ~150ms DNS & TLS handshake overhead before the user starts speaking.
      */
-    fun prewarmConnection(apiKey: String) {
-        if (apiKey.isBlank()) return
-        CoroutineScope(Dispatchers.IO).launch {
+    fun prewarmConnection() {
+        val now = System.currentTimeMillis()
+        if (now - lastPrewarmMs < 60_000L) return
+        lastPrewarmMs = now
+        prewarmScope.launch {
             try {
+                // No API key on the warm-up call: it only opens the TLS socket.
                 val req = Request.Builder()
-                    .url("$MODELS_BASE_URL/$MODEL_FLASH_3_5")
-                    .addHeader("x-goog-api-key", apiKey.trim())
+                    .url(MODELS_BASE_URL)
                     .head()
                     .build()
                 httpClient.newCall(req).execute().close()
-                Log.d(TAG, "Gemini API TLS/HTTP/2 connection pre-warmed.")
             } catch (_: Exception) {
-                Log.d(TAG, "Pre-warm attempt completed.")
+                // Best effort only.
             }
         }
     }

@@ -1,12 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cadence 24vp: one left C-arc + capsule. Tint #006A6A / #4ECBC4. -->
+<!-- Cadence mark, 24dp, single color (tint at use site). Open C + text cursor. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FF000000"
-        android:fillType="nonZero"
-        android:pathData="M8,5.6 C4.47,5.6 1.6,8.47 1.6,12 C1.6,15.53 4.47,18.4 8,18.4 C8.66,18.4 9.2,17.86 9.2,17.2 C9.2,16.54 8.66,16 8,16 C5.79,16 4,14.21 4,12 C4,9.79 5.79,8 8,8 C8.66,8 9.2,7.46 9.2,6.8 C9.2,6.14 8.66,5.6 8,5.6 Z M14,8.4 L17.8,8.4 C19.79,8.4 21.4,10.01 21.4,12 C21.4,13.99 19.79,15.6 17.8,15.6 L14,15.6 C12.01,15.6 10.4,13.99 10.4,12 C10.4,10.01 12.01,8.4 14,8.4 Z" />
+    android:viewportWidth="60"
+    android:viewportHeight="60">
+    <group android:translateX="-19.75" android:translateY="-24">
+        <path
+            android:pathData="M64.14,70.85 A22,22 0 1 1 64.14,37.15"
+            android:fillColor="#00000000"
+            android:strokeColor="#FF000000"
+            android:strokeWidth="8.5"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M68.25,47.25 A3.75,3.75 0 0 1 75.75,47.25 L75.75,60.75 A3.75,3.75 0 0 1 68.25,60.75 Z"
+            android:fillColor="#FF000000" />
+    </group>
 </vector>

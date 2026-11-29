@@ -25,11 +25,11 @@ data class CadenceColorTokens(
     val textMuted: Color,
     val borderSubtle: Color,
     val outlineSubtle: Color,
+    /** Solid accent (icons, selected text, focus). */
     val accent: Color,
-    val accentCyan: Color,
-    val accentViolet: Color,
-    val accentEmerald: Color,
-    val accentAmber: Color,
+    /** The AI gradient, leading edge first. */
+    val gradient: List<Color>,
+    val error: Color,
     val accentCrimson: Color,
     val selectedPillBackground: Color,
     val selectedPillText: Color,
@@ -38,54 +38,77 @@ data class CadenceColorTokens(
     val cardBorder: Color
 )
 
-val LocalCadenceColors = staticCompositionLocalOf {
-    CadenceColorTokens(
-        isDark = true,
-        surfaceBackground = DarkSurfaceBackground,
-        surfaceDim = DarkSurfaceDim,
-        surfaceContainerLowest = DarkSurfaceContainerLowest,
-        surfaceContainerLow = DarkSurfaceContainerLow,
-        surfaceContainer = DarkSurfaceContainer,
-        surfaceContainerHigh = DarkSurfaceContainerHigh,
-        surfaceContainerHighest = DarkSurfaceContainerHighest,
-        textPrimary = DarkTextPrimary,
-        textSecondary = DarkTextSecondary,
-        textMuted = DarkTextMuted,
-        borderSubtle = DarkBorderSubtle,
-        outlineSubtle = DarkOutlineSubtle,
-        accent = CadenceAccentBright,
-        accentCyan = CadenceAccentBright,
-        accentViolet = CadenceAccentBright,
-        accentEmerald = CadenceAccentBright,
-        accentAmber = CadenceAccentBright,
-        accentCrimson = CadenceError,
-        selectedPillBackground = DarkSurfaceContainerHigh,
-        selectedPillText = CadenceAccentBright,
-        unselectedPillText = DarkTextSecondary,
-        chipTrackBackground = DarkSurfaceContainerLow,
-        cardBorder = DarkBorderSubtle
-    )
-}
+private val DarkTokens = CadenceColorTokens(
+    isDark = true,
+    surfaceBackground = DarkSurfaceBackground,
+    surfaceDim = DarkSurfaceDim,
+    surfaceContainerLowest = DarkSurfaceContainerLowest,
+    surfaceContainerLow = DarkSurfaceContainerLow,
+    surfaceContainer = DarkSurfaceContainer,
+    surfaceContainerHigh = DarkSurfaceContainerHigh,
+    surfaceContainerHighest = DarkSurfaceContainerHighest,
+    textPrimary = DarkTextPrimary,
+    textSecondary = DarkTextSecondary,
+    textMuted = DarkTextMuted,
+    borderSubtle = DarkBorderSubtle,
+    outlineSubtle = DarkOutlineSubtle,
+    accent = AccentOnDark,
+    gradient = DuskGradient,
+    error = CadenceErrorOnDark,
+    accentCrimson = CadenceErrorOnDark,
+    selectedPillBackground = DarkSurfaceContainerHighest,
+    selectedPillText = AccentOnDark,
+    unselectedPillText = DarkTextSecondary,
+    chipTrackBackground = DarkSurfaceContainerLow,
+    cardBorder = DarkBorderSubtle
+)
+
+private val LightTokens = CadenceColorTokens(
+    isDark = false,
+    surfaceBackground = LightSurfaceBackground,
+    surfaceDim = LightSurfaceDim,
+    surfaceContainerLowest = LightSurfaceContainerLowest,
+    surfaceContainerLow = LightSurfaceContainerLow,
+    surfaceContainer = LightSurfaceContainer,
+    surfaceContainerHigh = LightSurfaceContainerHigh,
+    surfaceContainerHighest = LightSurfaceContainerHighest,
+    textPrimary = LightTextPrimary,
+    textSecondary = LightTextSecondary,
+    textMuted = LightTextMuted,
+    borderSubtle = LightBorderSubtle,
+    outlineSubtle = LightOutlineSubtle,
+    accent = AccentOnLight,
+    gradient = DuskGradient,
+    error = CadenceError,
+    accentCrimson = CadenceError,
+    selectedPillBackground = LightTextPrimary,
+    selectedPillText = Color.White,
+    unselectedPillText = LightTextSecondary,
+    chipTrackBackground = LightSurfaceContainer,
+    cardBorder = LightBorderSubtle
+)
+
+val LocalCadenceColors = staticCompositionLocalOf { DarkTokens }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = CadenceAccentBright,
-    secondary = CadenceAccentBright,
-    tertiary = CadenceAccentBright,
-    error = CadenceError,
+    primary = AccentOnDark,
+    secondary = AccentOnDark,
+    tertiary = DuskLilac,
+    error = CadenceErrorOnDark,
     background = DarkSurfaceBackground,
     surface = DarkSurfaceContainerLow,
     surfaceVariant = DarkSurfaceContainer,
-    onPrimary = CadenceOnAccent,
-    onSecondary = CadenceOnAccent,
+    onPrimary = Color(0xFF1B1446),
+    onSecondary = Color(0xFF1B1446),
     onBackground = DarkTextPrimary,
     onSurface = DarkTextPrimary,
     onSurfaceVariant = DarkTextSecondary
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = CadenceAccent,
-    secondary = CadenceAccent,
-    tertiary = CadenceAccent,
+    primary = AccentOnLight,
+    secondary = AccentOnLight,
+    tertiary = DuskViolet,
     error = CadenceError,
     background = LightSurfaceBackground,
     surface = LightSurfaceContainerLow,
@@ -102,63 +125,7 @@ fun CadenceTheme(
     isDark: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val tokens = if (isDark) {
-        CadenceColorTokens(
-            isDark = true,
-            surfaceBackground = DarkSurfaceBackground,
-            surfaceDim = DarkSurfaceDim,
-            surfaceContainerLowest = DarkSurfaceContainerLowest,
-            surfaceContainerLow = DarkSurfaceContainerLow,
-            surfaceContainer = DarkSurfaceContainer,
-            surfaceContainerHigh = DarkSurfaceContainerHigh,
-            surfaceContainerHighest = DarkSurfaceContainerHighest,
-            textPrimary = DarkTextPrimary,
-            textSecondary = DarkTextSecondary,
-            textMuted = DarkTextMuted,
-            borderSubtle = DarkBorderSubtle,
-            outlineSubtle = DarkOutlineSubtle,
-            accent = CadenceAccentBright,
-            accentCyan = CadenceAccentBright,
-            accentViolet = CadenceAccentBright,
-            accentEmerald = CadenceAccentBright,
-            accentAmber = CadenceAccentBright,
-            accentCrimson = CadenceError,
-            selectedPillBackground = DarkSurfaceContainerHigh,
-            selectedPillText = CadenceAccentBright,
-            unselectedPillText = DarkTextSecondary,
-            chipTrackBackground = DarkSurfaceContainerLow,
-            cardBorder = DarkBorderSubtle
-        )
-    } else {
-        CadenceColorTokens(
-            isDark = false,
-            surfaceBackground = LightSurfaceBackground,
-            surfaceDim = LightSurfaceDim,
-            surfaceContainerLowest = LightSurfaceContainerLowest,
-            surfaceContainerLow = LightSurfaceContainerLow,
-            surfaceContainer = LightSurfaceContainer,
-            surfaceContainerHigh = LightSurfaceContainerHigh,
-            surfaceContainerHighest = LightSurfaceContainerHighest,
-            textPrimary = LightTextPrimary,
-            textSecondary = LightTextSecondary,
-            textMuted = LightTextMuted,
-            borderSubtle = LightBorderSubtle,
-            outlineSubtle = LightOutlineSubtle,
-            accent = CadenceAccent,
-            accentCyan = CadenceAccent,
-            accentViolet = CadenceAccent,
-            accentEmerald = CadenceAccent,
-            accentAmber = CadenceAccent,
-            accentCrimson = CadenceError,
-            selectedPillBackground = LightTextPrimary,
-            selectedPillText = Color.White,
-            unselectedPillText = LightTextSecondary,
-            chipTrackBackground = LightSurfaceContainer,
-            cardBorder = LightBorderSubtle
-        )
-    }
-
-    CompositionLocalProvider(LocalCadenceColors provides tokens) {
+    CompositionLocalProvider(LocalCadenceColors provides if (isDark) DarkTokens else LightTokens) {
         MaterialTheme(
             colorScheme = if (isDark) DarkColorScheme else LightColorScheme,
             typography = CadenceTypography,

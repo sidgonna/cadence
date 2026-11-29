@@ -27,6 +27,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_TARGET_LANG = "target_language"
         private const val KEY_HAPTIC = "haptic_feedback"
         private const val KEY_AUTO_FALLBACK = "auto_fallback"
+        private const val KEY_GEMINI_MODEL = "gemini_model"
 
         // Gemini models
         const val MODEL_TRANSCRIBE_3_5 = "gemini-3.5-transcribe"
@@ -88,7 +89,6 @@ class PreferencesManager(context: Context) {
         try {
             val legacyPrefs = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
             if (legacyPrefs.all.isNotEmpty()) {
-                Log.i(TAG, "Migrating legacy plaintext preferences into Keystore EncryptedSharedPreferences...")
                 val editor = prefs.edit()
 
                 legacyPrefs.getString(KEY_API_KEY, null)?.let {
@@ -126,8 +126,8 @@ class PreferencesManager(context: Context) {
                 editor.apply()
 
                 // Overwrite legacy plaintext keys and clear to prevent leakage
-                legacyPrefs.edit().clear().apply()
-                Log.i(TAG, "Legacy plaintext preferences securely wiped.")
+                legacyPrefs.edit().clear().commit()
+                context.deleteSharedPreferences(LEGACY_PREFS_NAME)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to complete legacy preference migration", e)
@@ -150,7 +150,19 @@ class PreferencesManager(context: Context) {
 
     var modelName: String
         get() = prefs.getString(KEY_MODEL_NAME, DEFAULT_MODEL) ?: DEFAULT_MODEL
-        set(value) = prefs.edit().putString(KEY_MODEL_NAME, value.trim()).apply()
+        set(value) {
+            val clean = value.trim()
+            val editor = prefs.edit().putString(KEY_MODEL_NAME, clean)
+            if (clean.startsWith("gemini")) editor.putString(KEY_GEMINI_MODEL, clean)
+            editor.apply()
+        }
+
+    /** Last Gemini model the user picked (Transcribe or Flash), used when switching back to Gemini. */
+    var preferredGeminiModel: String
+        get() = prefs.getString(KEY_GEMINI_MODEL, null)
+            ?: modelName.takeIf { it.startsWith("gemini") }
+            ?: DEFAULT_MODEL
+        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value.trim()).apply()
 
     var autoFallback: Boolean
         get() = prefs.getBoolean(KEY_AUTO_FALLBACK, true)
@@ -176,7 +188,7 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_HAPTIC, value).apply()
 
     var themeMode: Int
-        get() = prefs.getInt(KEY_THEME_MODE, THEME_DARK)
+        get() = prefs.getInt(KEY_THEME_MODE, THEME_SYSTEM)
         set(value) = prefs.edit().putInt(KEY_THEME_MODE, value).apply()
 
     val isConfigured: Boolean

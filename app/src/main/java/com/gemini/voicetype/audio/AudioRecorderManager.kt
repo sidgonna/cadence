@@ -8,54 +8,68 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Arrays
 import kotlin.math.sqrt
 
+/**
+ * Captures 16 kHz mono PCM16 into one pre-sized buffer that Cadence owns,
+ * so every byte of voice can be zeroed after use (a ByteArrayOutputStream keeps
+ * hidden copies when it grows and its reset() does not wipe them).
+ *
+ * Takes are capped at [MAX_SECONDS]: this bounds RAM (~5.8 MB) and keeps the
+ * inline request under the cloud APIs' size limits. At the cap, [onMaxDuration] fires.
+ */
 class AudioRecorderManager(
     private val context: android.content.Context,
     private val onAmplitudeChanged: (Float) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onMaxDuration: () -> Unit = {}
 ) {
     companion object {
         private const val TAG = "AudioRecorderManager"
         const val SAMPLE_RATE = 16000
+        const val MAX_SECONDS = 180
+        private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
+        private const val MAX_BYTES = MAX_SECONDS * BYTES_PER_SECOND
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
+        private const val MIN_TAKE_MS = 400L
+        private const val SPEECH_RMS_FLOOR = 280.0
     }
 
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
-    private val audioDataStream = ByteArrayOutputStream()
-    private val pcmScratch = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN)
-    private val recordingScope = CoroutineScope(Dispatchers.IO)
-    private var recordingStartTime: Long = 0L
-    private var peakRms: Double = 0.0
+    private val recordingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+
+    // Grows in 1 MB steps up to MAX_BYTES. Old arrays are zeroed before being dropped.
+    private var pcm = ByteArray(0)
+    private var pcmLength = 0
+    private var recordingStartTime = 0L
+    @Volatile private var peakRms = 0.0
 
     @Volatile
     var isRecording: Boolean = false
         private set
 
+    val elapsedMs: Long
+        get() = if (isRecording) System.currentTimeMillis() - recordingStartTime else 0L
+
     @SuppressLint("MissingPermission")
     fun startRecording() {
         if (isRecording) return
 
-        val minBufferSize = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            CHANNEL_CONFIG,
-            AUDIO_FORMAT
-        )
-
+        val minBufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
         if (minBufferSize <= 0) {
-            onError("Microphone error: Invalid audio buffer size")
+            onError("Microphone error. Try again.")
             return
         }
-
-        // Ample buffer headroom
         val bufferSize = maxOf(minBufferSize * 4, SAMPLE_RATE * 2)
 
         val audioManager = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
@@ -75,183 +89,169 @@ class AudioRecorderManager(
             )
         }
 
-        var initializedRecord: AudioRecord? = null
+        var record: AudioRecord? = null
         for (source in audioSources) {
             try {
-                val record = AudioRecord(source, SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT, bufferSize)
-                if (record.state == AudioRecord.STATE_INITIALIZED) {
-                    initializedRecord = record
-                    Log.i(TAG, "AudioRecord successfully initialized with source: $source")
+                val candidate = AudioRecord(source, SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT, bufferSize)
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    record = candidate
                     break
-                } else {
-                    record.release()
                 }
+                candidate.release()
             } catch (e: Exception) {
-                Log.w(TAG, "Failed initializing AudioRecord with source $source: ${e.message}")
+                Log.w(TAG, "AudioRecord source $source unavailable")
             }
         }
-
-        if (initializedRecord == null) {
-            onError("Unable to initialize microphone hardware")
+        if (record == null) {
+            onError("Microphone is busy or unavailable")
             return
         }
 
-        audioRecord = initializedRecord
-
-        synchronized(audioDataStream) {
-            audioDataStream.reset()
-        }
-        recordingStartTime = System.currentTimeMillis()
+        synchronized(lock) { wipeBuffer() }
         peakRms = 0.0
 
         try {
-            audioRecord?.startRecording()
-            if (audioRecord?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                onError("Microphone recording could not be started")
-                audioRecord?.release()
-                audioRecord = null
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                record.release()
+                onError("Microphone could not start")
                 return
             }
-            isRecording = true
-            Log.i(TAG, "Microphone recording started actively.")
         } catch (e: Exception) {
-            Log.e(TAG, "Exception starting audioRecord", e)
-            onError("Microphone failed to start: ${e.localizedMessage}")
-            audioRecord?.release()
-            audioRecord = null
+            record.release()
+            onError("Microphone could not start")
             return
         }
+
+        audioRecord = record
+        recordingStartTime = System.currentTimeMillis()
+        isRecording = true
 
         recordingJob = recordingScope.launch {
             val buffer = ShortArray(1024)
             var consecutiveErrors = 0
-            while (isActive && isRecording) {
-                val currentRecord = audioRecord ?: break
-                val readCount = currentRecord.read(buffer, 0, buffer.size)
+            try {
+                while (isActive && isRecording) {
+                    val readCount = record.read(buffer, 0, buffer.size)
+                    if (readCount > 0) {
+                        consecutiveErrors = 0
+                        var sum = 0.0
+                        for (i in 0 until readCount) sum += buffer[i] * buffer[i]
+                        val rms = sqrt(sum / readCount)
+                        if (rms > peakRms) peakRms = rms
+                        onAmplitudeChanged((rms / 6500.0).toFloat().coerceIn(0f, 1f))
 
-                if (readCount > 0) {
-                    consecutiveErrors = 0
-                    // Calculate RMS amplitude for neural visualizer
-                    var sum = 0.0
-                    for (i in 0 until readCount) {
-                        sum += buffer[i] * buffer[i]
-                    }
-                    val rms = sqrt(sum / readCount)
-                    if (rms > peakRms) peakRms = rms
-                    val normalized = (rms / 6500.0).toFloat().coerceIn(0f, 1f)
-                    onAmplitudeChanged(normalized)
-
-                    // Write PCM samples to output stream
-                    pcmScratch.clear()
-                    for (i in 0 until readCount) {
-                        pcmScratch.putShort(buffer[i])
-                    }
-                    synchronized(audioDataStream) {
-                        audioDataStream.write(pcmScratch.array(), 0, readCount * 2)
-                    }
-                    Arrays.fill(buffer, 0, readCount, 0)
-                } else if (readCount < 0) {
-                    consecutiveErrors++
-                    Log.w(TAG, "AudioRecord.read returned error code: $readCount (count: $consecutiveErrors)")
-                    if (consecutiveErrors > 15) {
-                        onError("Microphone input disconnected or blocked")
-                        break
+                        val full = synchronized(lock) { append(buffer, readCount) }
+                        if (full) {
+                            onMaxDuration()
+                            break
+                        }
+                    } else if (readCount < 0) {
+                        consecutiveErrors++
+                        if (consecutiveErrors > 15) {
+                            onError("Microphone input stopped")
+                            break
+                        }
                     }
                 }
+            } finally {
+                Arrays.fill(buffer, 0)
             }
         }
     }
 
+    /** Stops and returns a WAV take, or null if it was too short or silent. Caller must zero the result. */
     fun stopRecording(): ByteArray? {
         if (!isRecording) return null
-        isRecording = false
-        recordingJob?.cancel()
-        recordingJob = null
-
         val durationMs = System.currentTimeMillis() - recordingStartTime
+        haltCapture()
 
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error stopping audioRecord: ${e.message}")
-        } finally {
-            audioRecord = null
-            onAmplitudeChanged(0.0f)
+        return synchronized(lock) {
+            val tooQuiet = pcmLength == 0 || durationMs < MIN_TAKE_MS || peakRms < SPEECH_RMS_FLOOR
+            val wav = if (tooQuiet) null else wrapPcmInWav(pcm, pcmLength, SAMPLE_RATE, 1, 16)
+            wipeBuffer()
+            wav
         }
-
-        val rawPcm = synchronized(audioDataStream) {
-            audioDataStream.toByteArray()
-        }
-        synchronized(audioDataStream) {
-            audioDataStream.reset()
-        }
-
-        if (rawPcm.isEmpty() || durationMs < 400 || peakRms < 280.0) {
-            Arrays.fill(rawPcm, 0)
-            return null
-        }
-
-        val wav = wrapPcmInWav(rawPcm, SAMPLE_RATE, 1, 16)
-        Arrays.fill(rawPcm, 0)
-        return wav
     }
 
     fun cancelRecording() {
-        isRecording = false
-        recordingJob?.cancel()
-        recordingJob = null
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
-        } catch (e: Exception) {
-            // Ignore
-        } finally {
-            audioRecord = null
-            synchronized(audioDataStream) {
-                val leftover = audioDataStream.toByteArray()
-                Arrays.fill(leftover, 0)
-                audioDataStream.reset()
-            }
-            onAmplitudeChanged(0.0f)
-        }
+        haltCapture()
+        synchronized(lock) { wipeBuffer() }
     }
 
-    /**
-     * Prepend standard 44-byte RIFF/WAVE header
-     */
+    /** Stops the mic, waits for the reader to finish, then releases the native recorder (no read/release race). */
+    private fun haltCapture() {
+        isRecording = false
+        val record = audioRecord
+        audioRecord = null
+        try {
+            record?.stop() // unblocks a pending read()
+        } catch (_: Exception) {
+        }
+        val job = recordingJob
+        recordingJob = null
+        if (job != null) {
+            runBlocking { withTimeoutOrNull(500) { job.cancelAndJoin() } }
+        }
+        try {
+            record?.release()
+        } catch (_: Exception) {
+        }
+        onAmplitudeChanged(0f)
+    }
+
+    /** Returns true when the take reached MAX_BYTES. Must hold [lock]. */
+    private fun append(samples: ShortArray, count: Int): Boolean {
+        val needed = pcmLength + count * 2
+        if (needed > pcm.size) {
+            val grown = minOf(MAX_BYTES, maxOf(needed, pcm.size + 1024 * 1024))
+            val next = ByteArray(grown)
+            System.arraycopy(pcm, 0, next, 0, pcmLength)
+            Arrays.fill(pcm, 0)
+            pcm = next
+        }
+        val writable = minOf(count, (pcm.size - pcmLength) / 2)
+        for (i in 0 until writable) {
+            val s = samples[i].toInt()
+            pcm[pcmLength++] = (s and 0xFF).toByte()
+            pcm[pcmLength++] = ((s shr 8) and 0xFF).toByte()
+        }
+        return pcmLength >= MAX_BYTES
+    }
+
+    /** Must hold [lock]. */
+    private fun wipeBuffer() {
+        Arrays.fill(pcm, 0)
+        pcmLength = 0
+    }
+
     private fun wrapPcmInWav(
         pcmData: ByteArray,
+        length: Int,
         sampleRate: Int,
         channels: Short,
         bitsPerSample: Short
     ): ByteArray {
-        val totalAudioLen = pcmData.size
-        val totalDataLen = totalAudioLen + 36
         val byteRate = sampleRate * channels * bitsPerSample / 8
         val blockAlign = (channels * bitsPerSample / 8).toShort()
-
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        // RIFF chunk
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         header.put("RIFF".toByteArray(Charsets.US_ASCII))
-        header.putInt(totalDataLen)
+        header.putInt(length + 36)
         header.put("WAVE".toByteArray(Charsets.US_ASCII))
-        // fmt chunk
         header.put("fmt ".toByteArray(Charsets.US_ASCII))
-        header.putInt(16) // Subchunk1Size for PCM
-        header.putShort(1.toShort()) // AudioFormat 1 = PCM
+        header.putInt(16)
+        header.putShort(1.toShort())
         header.putShort(channels)
         header.putInt(sampleRate)
         header.putInt(byteRate)
         header.putShort(blockAlign)
         header.putShort(bitsPerSample)
-        // data chunk
         header.put("data".toByteArray(Charsets.US_ASCII))
-        header.putInt(totalAudioLen)
+        header.putInt(length)
 
-        val wavOutput = ByteArray(44 + totalAudioLen)
-        System.arraycopy(header.array(), 0, wavOutput, 0, 44)
-        System.arraycopy(pcmData, 0, wavOutput, 44, totalAudioLen)
-        return wavOutput
+        val wav = ByteArray(44 + length)
+        System.arraycopy(header.array(), 0, wav, 0, 44)
+        System.arraycopy(pcmData, 0, wav, 44, length)
+        return wav
     }
 }

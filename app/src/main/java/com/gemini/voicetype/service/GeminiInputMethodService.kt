@@ -40,8 +40,15 @@ import com.gemini.voicetype.data.TranscriptionMode
 import com.gemini.voicetype.engine.OnDeviceFormatGate
 import com.gemini.voicetype.engine.OnDeviceFormatMode
 import com.gemini.voicetype.engine.OnDeviceSttManager
+import com.gemini.voicetype.domain.DictationHistory
+import com.gemini.voicetype.domain.SmartSpacing
+import com.gemini.voicetype.domain.TranscriptionRouter
 import com.gemini.voicetype.ui.keyboard.VisualizerState
 import com.gemini.voicetype.ui.keyboard.VoiceKeyboardScreen
+import com.gemini.voicetype.ui.keyboard.KeyboardUiState
+import com.gemini.voicetype.ui.keyboard.KeyboardActions
+import com.gemini.voicetype.ui.keyboard.Engine
+import com.gemini.voicetype.ui.keyboard.engineOf
 import com.gemini.voicetype.ui.settings.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +79,7 @@ class GeminiInputMethodService : InputMethodService(),
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
     private var transcriptionJob: Job? = null
+    private var releaseModelJob: Job? = null
 
     // UI Reactive State
     private var visualizerState by mutableStateOf(VisualizerState.IDLE)
@@ -80,21 +88,36 @@ class GeminiInputMethodService : InputMethodService(),
     private var activeMode by mutableStateOf(TranscriptionMode.SMART)
     private var activeModelName by mutableStateOf(PreferencesManager.DEFAULT_MODEL)
     private var currentThemeMode by mutableStateOf(PreferencesManager.THEME_SYSTEM)
+    private var hapticsEnabled by mutableStateOf(true)
     private var isPasswordField by mutableStateOf(false)
+    private var listeningStartedAt by mutableStateOf(0L)
     private var currentInputView: View? = null
+
+    // Undo / redo of dictated text. RAM only, cleared when the field changes. Never kept for password fields.
+    private val history = DictationHistory()
+    private var canUndo by mutableStateOf(false)
+    private var canRedo by mutableStateOf(false)
 
     private val audioRecorder by lazy {
         AudioRecorderManager(
             context = this,
             onAmplitudeChanged = { amp ->
-                serviceScope.launch {
-                    micAmplitude = amp
-                }
+                // Compose snapshot state is safe to write from the audio thread.
+                micAmplitude = amp
             },
             onError = { err ->
                 serviceScope.launch {
+                    audioRecorder.cancelRecording()
                     visualizerState = VisualizerState.ERROR
                     statusMessage = err
+                }
+            },
+            onMaxDuration = {
+                serviceScope.launch {
+                    if (audioRecorder.isRecording) {
+                        statusMessage = "3 minute limit reached"
+                        toggleRecording()
+                    }
                 }
             }
         )
@@ -106,14 +129,28 @@ class GeminiInputMethodService : InputMethodService(),
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         prefs = PreferencesManager(this)
+        loadPrefs()
+    }
+
+    private fun loadPrefs() {
         activeMode = prefs.mode
         activeModelName = prefs.modelName
         currentThemeMode = prefs.themeMode
+        hapticsEnabled = prefs.hapticFeedback
+    }
 
-        if (onDeviceSttManager.isModelInstalled()) {
-            serviceScope.launch(Dispatchers.IO) {
-                onDeviceSttManager.preloadModel()
-            }
+    private fun isLocalEngine(model: String = activeModelName) =
+        model.contains("on-device", true) || model.contains("local", true)
+
+    private fun isGroqEngine(model: String = activeModelName) =
+        model.contains("whisper", true) || model.contains("groq", true)
+
+    /** Loads the ~70 MB offline model only when this take could use it. */
+    private fun maybePreloadLocalModel() {
+        releaseModelJob?.cancel()
+        val mightUseLocal = isLocalEngine() || isPasswordField || (!prefs.isConfigured && !prefs.isGroqConfigured)
+        if (mightUseLocal && onDeviceSttManager.isModelInstalled()) {
+            serviceScope.launch(Dispatchers.IO) { onDeviceSttManager.preloadModel() }
         }
     }
 
@@ -210,70 +247,53 @@ class GeminiInputMethodService : InputMethodService(),
             setViewTreeSavedStateRegistryOwner(this@GeminiInputMethodService)
 
             setContent {
-                com.gemini.voicetype.ui.theme.CadenceTheme(
-                    isDark = androidx.compose.foundation.isSystemInDarkTheme()
-                ) {
-                    val modelBadge = when {
-                        activeModelName.contains("on-device", true) || activeModelName.contains("local", true) -> "Local"
-                        activeModelName.contains("whisper", true) || activeModelName.contains("groq", true) -> "Groq Turbo"
-                        activeModelName.contains("transcribe", true) -> "3.5 Transcribe"
-                        activeModelName.contains("flash", true) -> "3.5 Flash"
-                        else -> "Gemini"
-                    }
-
+                val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+                val isDark = when (currentThemeMode) {
+                    PreferencesManager.THEME_DARK -> true
+                    PreferencesManager.THEME_LIGHT -> false
+                    else -> systemDark
+                }
+                com.gemini.voicetype.ui.theme.CadenceTheme(isDark = isDark) {
                     VoiceKeyboardScreen(
-                        currentMode = activeMode,
-                        currentModelName = activeModelName,
-                        activeModelBadge = modelBadge,
-                        targetLanguage = prefs.targetLanguage,
-                        visualizerState = visualizerState,
-                        amplitude = micAmplitude,
-                        statusText = statusMessage,
-                        isSecureField = isPasswordField,
-                        onModeSelected = { newMode ->
-                            activeMode = newMode
-                            prefs.mode = newMode
-                            statusMessage = "${newMode.title} mode selected"
-                        },
-                        onModelSelected = { newModel ->
-                            activeModelName = newModel
-                            prefs.modelName = newModel
-                            val badge = when {
-                                newModel.contains("on-device", true) || newModel.contains("local", true) -> "Local Offline"
-                                newModel.contains("whisper", true) || newModel.contains("groq", true) -> "Groq Turbo"
-                                newModel.contains("transcribe", true) -> "3.5 Transcribe"
-                                newModel.contains("flash", true) -> "3.5 Flash"
-                                else -> newModel
-                            }
-                            statusMessage = "Switched to $badge"
-                        },
-                        onMicToggle = {
-                            toggleRecording()
-                        },
-                        onSwitchKeyboard = {
-                            switchToPreviousKeyboard()
-                        },
-                        onShowKeyboardPicker = {
-                            showKeyboardPicker()
-                        },
-                        onBackspace = {
-                            handleBackspace()
-                        },
-                        onDeleteWord = {
-                            handleDeleteWord()
-                        },
-                        onSpace = {
-                            currentInputConnection?.commitText(" ", 1)
-                        },
-                        onEnter = {
-                            handleEnterOrAction()
-                        },
-                        onInsertText = { text ->
-                            currentInputConnection?.commitText(text, 1)
-                        },
-                        onOpenSettings = {
-                            openSettingsActivity()
-                        }
+                        state = KeyboardUiState(
+                            mode = activeMode,
+                            engine = engineOf(activeModelName),
+                            targetLanguage = prefs.targetLanguage,
+                            visualizerState = visualizerState,
+                            amplitude = micAmplitude,
+                            statusText = statusMessage,
+                            isSecureField = isPasswordField,
+                            listeningStartedAt = listeningStartedAt,
+                            canUndo = canUndo,
+                            canRedo = canRedo,
+                            hapticsEnabled = hapticsEnabled
+                        ),
+                        actions = KeyboardActions(
+                            onModeSelected = { newMode ->
+                                activeMode = newMode
+                                prefs.mode = newMode
+                            },
+                            onEngineSelected = { engine ->
+                                val model = when (engine) {
+                                    Engine.LOCAL -> PreferencesManager.MODEL_ON_DEVICE
+                                    Engine.GROQ -> PreferencesManager.MODEL_GROQ_WHISPER_TURBO
+                                    Engine.GEMINI -> prefs.preferredGeminiModel
+                                }
+                                activeModelName = model
+                                prefs.modelName = model
+                                maybePreloadLocalModel()
+                            },
+                            onMicToggle = { toggleRecording() },
+                            onCancel = { cancelListening() },
+                            onUndo = { undoLast() },
+                            onRedo = { redoLast() },
+                            onSwitchKeyboard = { switchToPreviousKeyboard() },
+                            onShowKeyboardPicker = { showKeyboardPicker() },
+                            onBackspace = { handleBackspace() },
+                            onDeleteWord = { handleDeleteWord() },
+                            onEnter = { handleEnterOrAction() },
+                            onOpenSettings = { openSettingsActivity() }
+                        )
                     )
                 }
             }
@@ -296,13 +316,16 @@ class GeminiInputMethodService : InputMethodService(),
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
 
-        activeMode = prefs.mode
-        activeModelName = prefs.modelName
-        currentThemeMode = prefs.themeMode
+        loadPrefs()
         isPasswordField = editorIsPassword(info)
+        if (!restarting || isPasswordField) {
+            history.clear()
+            syncHistoryState()
+        }
+        maybePreloadLocalModel()
 
-        if (prefs.isConfigured) {
-            geminiClient.prewarmConnection(prefs.apiKey)
+        if (!isPasswordField && !isLocalEngine() && prefs.isConfigured) {
+            geminiClient.prewarmConnection()
         }
 
         if (visualizerState != VisualizerState.LISTENING) {
@@ -318,6 +341,16 @@ class GeminiInputMethodService : InputMethodService(),
         }
         transcriptionJob?.cancel()
         visualizerState = VisualizerState.IDLE
+        listeningStartedAt = 0L
+
+        // Free the offline model's native memory if the keyboard stays hidden for 2 minutes.
+        releaseModelJob?.cancel()
+        releaseModelJob = serviceScope.launch {
+            delay(120_000L)
+            if (!audioRecorder.isRecording && transcriptionJob?.isActive != true) {
+                launch(Dispatchers.IO) { onDeviceSttManager.releaseFromMemory() }
+            }
+        }
 
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -328,164 +361,152 @@ class GeminiInputMethodService : InputMethodService(),
     private fun toggleRecording() {
         if (!hasRecordAudioPermission()) {
             visualizerState = VisualizerState.ERROR
-            statusMessage = "Microphone permission required. Tap ⚙"
+            statusMessage = "Allow microphone access in Cadence settings"
             return
         }
 
-        val isOnDevice = activeModelName.contains("on-device", true) || activeModelName.contains("local", true)
-        val isGroqModel = activeModelName.contains("whisper", true) || activeModelName.contains("groq", true)
-        val hasCloudKey = prefs.isGroqConfigured || prefs.isConfigured
-        val useLocal = isOnDevice || !hasCloudKey
-
-        if (useLocal && !onDeviceSttManager.isModelInstalled()) {
+        val route = TranscriptionRouter.route(
+            selectedModel = activeModelName,
+            isPasswordField = isPasswordField,
+            hasGeminiKey = prefs.isConfigured,
+            hasGroqKey = prefs.isGroqConfigured,
+            localInstalled = onDeviceSttManager.isModelInstalled()
+        )
+        if (route is TranscriptionRouter.Route.Blocked) {
+            if (audioRecorder.isRecording) audioRecorder.cancelRecording()
+            listeningStartedAt = 0L
             visualizerState = VisualizerState.ERROR
-            statusMessage = if (isOnDevice) {
-                "Download local model in Settings"
-            } else {
-                "Set an API key or download Local in Settings"
-            }
-            return
-        } else if (!useLocal && isGroqModel && !prefs.isGroqConfigured && !prefs.isConfigured) {
-            visualizerState = VisualizerState.ERROR
-            statusMessage = "Set Groq or Gemini API key in ⚙ Settings"
-            return
-        } else if (!useLocal && !isOnDevice && !isGroqModel && !prefs.isConfigured) {
-            visualizerState = VisualizerState.ERROR
-            statusMessage = "Set Gemini API key in Settings"
+            statusMessage = route.reason
             return
         }
 
-        val localOnly = useLocal
-
-        if (audioRecorder.isRecording) {
-            // Stop and transcribe
-            val wavData = audioRecorder.stopRecording()
-            if (wavData == null || wavData.isEmpty()) {
-                visualizerState = VisualizerState.IDLE
-                statusMessage = "No speech detected"
-                return
+        if (!audioRecorder.isRecording) {
+            audioRecorder.startRecording()
+            if (audioRecorder.isRecording) {
+                visualizerState = VisualizerState.LISTENING
+                listeningStartedAt = System.currentTimeMillis()
+                statusMessage = if (route == TranscriptionRouter.Route.Local) "Listening on this phone" else "Listening"
             }
+            return
+        }
 
-            visualizerState = VisualizerState.THINKING
-            statusMessage = when {
-                localOnly -> "Transcribing on this phone..."
-                isGroqModel && prefs.isGroqConfigured -> "Transcribing with Groq..."
-                else -> "Transcribing with Gemini..."
-            }
+        // Stop and transcribe
+        listeningStartedAt = 0L
+        val wavData = audioRecorder.stopRecording()
+        if (wavData == null || wavData.isEmpty()) {
+            visualizerState = VisualizerState.IDLE
+            statusMessage = "No speech heard"
+            return
+        }
 
-            transcriptionJob?.cancel()
-            transcriptionJob = serviceScope.launch {
-                try {
-                    // 1. On-Device Local Offline Transcription
-                    if (localOnly) {
-                        if (onDeviceSttManager.isModelInstalled()) {
-                            val localResult = onDeviceSttManager.transcribeAudio(
-                                wavData,
-                                formatMode = if (isPasswordField) {
-                                    OnDeviceFormatMode.PASSWORD
-                                } else {
-                                    OnDeviceFormatMode.PROSE
-                                }
-                            )
-                            when (localResult) {
-                                is OnDeviceSttManager.Result.Success -> {
-                                    visualizerState = VisualizerState.COMMITTING
-                                    commitTranscript(localResult.text)
-                                    delay(220)
-                                    visualizerState = VisualizerState.IDLE
-                                    statusMessage = ""
-                                    return@launch
-                                }
-                                is OnDeviceSttManager.Result.Error -> {
-                                    android.util.Log.w("GeminiIME", "On-device transcription error: ${localResult.message}")
-                                    visualizerState = VisualizerState.ERROR
-                                    statusMessage = localResult.message
-                                    return@launch
-                                }
-                            }
-                        } else {
-                            visualizerState = VisualizerState.ERROR
-                            statusMessage = "Local model not downloaded"
-                            return@launch
+        visualizerState = VisualizerState.THINKING
+        statusMessage = "Writing"
+        val mode = if (isPasswordField) TranscriptionMode.VERBATIM else activeMode
+        val passwordField = isPasswordField
+
+        transcriptionJob?.cancel()
+        transcriptionJob = serviceScope.launch {
+            try {
+                val outcome: Pair<String?, String?> = when (route) {
+                    TranscriptionRouter.Route.Local -> {
+                        when (val r = onDeviceSttManager.transcribeAudio(
+                            wavData,
+                            formatMode = if (passwordField) OnDeviceFormatMode.PASSWORD else OnDeviceFormatMode.PROSE
+                        )) {
+                            is OnDeviceSttManager.Result.Success -> r.text to null
+                            is OnDeviceSttManager.Result.Error -> null to r.message
                         }
                     }
-
-                    // 2. Groq Cloud
-                    if (isGroqModel && prefs.isGroqConfigured) {
-                        val groqResult = groqClient.transcribeAudio(
+                    TranscriptionRouter.Route.Groq -> {
+                        when (val r = groqClient.transcribeAudio(
                             wavBytes = wavData,
                             apiKey = prefs.groqApiKey,
                             modelName = PreferencesManager.MODEL_GROQ_WHISPER_TURBO,
-                            mode = if (isPasswordField) TranscriptionMode.VERBATIM else activeMode,
+                            mode = mode,
                             targetLanguage = prefs.targetLanguage
-                        )
-
-                        when (groqResult) {
-                            is GroqApiClient.Result.Success -> {
-                                if (groqResult.text.isNotBlank()) {
-                                    visualizerState = VisualizerState.COMMITTING
-                                    commitTranscript(groqResult.text)
-                                    delay(220)
-                                    visualizerState = VisualizerState.IDLE
-                                    statusMessage = ""
-                                } else {
-                                    visualizerState = VisualizerState.IDLE
-                                    statusMessage = "No speech detected"
-                                }
-                                return@launch
-                            }
+                        )) {
+                            is GroqApiClient.Result.Success -> r.text to null
                             is GroqApiClient.Result.Error -> {
-                                android.util.Log.w("GeminiIME", "Groq error: ${groqResult.message}. AutoFallback=${prefs.autoFallback}")
-                                if (!prefs.autoFallback || !prefs.isConfigured) {
-                                    visualizerState = VisualizerState.ERROR
-                                    statusMessage = groqResult.message
-                                    return@launch
+                                if (prefs.autoFallback && prefs.isConfigured) {
+                                    statusMessage = "Groq busy, using Gemini"
+                                    geminiOutcome(wavData, GeminiApiClient.MODEL_FLASH_3_5, mode)
+                                } else {
+                                    null to r.message
                                 }
-                                statusMessage = "Groq busy, auto-switching to Gemini Flash..."
                             }
                         }
                     }
-
-                    // 3. Gemini STT execution (primary or fallback)
-                    val targetModel = if (isGroqModel || isOnDevice) GeminiApiClient.MODEL_FLASH_3_5 else activeModelName
-                    val result = geminiClient.transcribeAudio(
-                        wavBytes = wavData,
-                        apiKey = prefs.apiKey,
-                        modelName = targetModel,
-                        mode = if (isPasswordField) TranscriptionMode.VERBATIM else activeMode,
-                        targetLanguage = prefs.targetLanguage,
-                        allowFallback = prefs.autoFallback
-                    )
-
-                    when (result) {
-                        is GeminiApiClient.Result.Success -> {
-                            if (result.text.isNotBlank()) {
-                                // Committing state emanation burst
-                                visualizerState = VisualizerState.COMMITTING
-                                commitTranscript(result.text)
-                                delay(220)
-                                visualizerState = VisualizerState.IDLE
-                                statusMessage = ""
-                            } else {
-                                visualizerState = VisualizerState.IDLE
-                                statusMessage = "No speech detected"
-                            }
-                        }
-                        is GeminiApiClient.Result.Error -> {
-                            visualizerState = VisualizerState.ERROR
-                            statusMessage = result.message
-                        }
-                    }
-                } finally {
-                    java.util.Arrays.fill(wavData, 0.toByte())
+                    is TranscriptionRouter.Route.Gemini -> geminiOutcome(wavData, route.model, mode)
+                    is TranscriptionRouter.Route.Blocked -> null to route.reason
                 }
+
+                val text = outcome.first
+                if (!text.isNullOrBlank()) {
+                    visualizerState = VisualizerState.COMMITTING
+                    commitTranscript(text)
+                    statusMessage = ""
+                    delay(260)
+                    visualizerState = VisualizerState.IDLE
+                } else if (outcome.second != null) {
+                    visualizerState = VisualizerState.ERROR
+                    statusMessage = outcome.second ?: "Something went wrong"
+                } else {
+                    visualizerState = VisualizerState.IDLE
+                    statusMessage = "No speech heard"
+                }
+            } finally {
+                java.util.Arrays.fill(wavData, 0.toByte())
             }
-        } else {
-            // Start recording
-            audioRecorder.startRecording()
-            visualizerState = VisualizerState.LISTENING
-            statusMessage = "Listening..."
         }
+    }
+
+    private suspend fun geminiOutcome(wav: ByteArray, model: String, mode: TranscriptionMode): Pair<String?, String?> {
+        return when (val r = geminiClient.transcribeAudio(
+            wavBytes = wav,
+            apiKey = prefs.apiKey,
+            modelName = model,
+            mode = mode,
+            targetLanguage = prefs.targetLanguage,
+            allowFallback = prefs.autoFallback
+        )) {
+            is GeminiApiClient.Result.Success -> r.text to null
+            is GeminiApiClient.Result.Error -> null to r.message
+        }
+    }
+
+    private fun cancelListening() {
+        if (audioRecorder.isRecording) audioRecorder.cancelRecording()
+        transcriptionJob?.cancel()
+        listeningStartedAt = 0L
+        visualizerState = VisualizerState.IDLE
+        statusMessage = ""
+    }
+
+    private fun syncHistoryState() {
+        canUndo = history.canUndo
+        canRedo = history.canRedo
+    }
+
+    private fun undoLast() {
+        val ic = currentInputConnection ?: return
+        val entry = history.peekUndo() ?: return
+        val before = ic.getTextBeforeCursor(entry.length, 0)?.toString()
+        if (before == entry) {
+            ic.deleteSurroundingText(entry.length, 0)
+            history.undo()
+        } else {
+            // The text was edited or the cursor moved: undo can no longer be exact, so stop offering it.
+            history.clear()
+            statusMessage = "Text changed, nothing to undo"
+        }
+        syncHistoryState()
+    }
+
+    private fun redoLast() {
+        val ic = currentInputConnection ?: return
+        val entry = history.redo() ?: return
+        ic.commitText(entry, 1)
+        syncHistoryState()
     }
 
     private fun switchToPreviousKeyboard() {
@@ -631,18 +652,24 @@ class GeminiInputMethodService : InputMethodService(),
     }
 
     private fun commitTranscript(text: String) {
-        val shaped = if (isPasswordField) {
-            OnDeviceFormatGate.format(text, OnDeviceFormatMode.PASSWORD)
-        } else {
-            text
+        val ic = currentInputConnection ?: return
+        if (isPasswordField) {
+            val shaped = OnDeviceFormatGate.format(text, OnDeviceFormatMode.PASSWORD)
+            if (shaped.isNotBlank()) ic.commitText(shaped, 1)
+            return
         }
-        if (shaped.isBlank()) return
-        val payload = if (isPasswordField) shaped else "$shaped "
-        currentInputConnection?.commitText(payload, 1)
+        val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+        val payload = SmartSpacing.join(before, text.trim())
+        if (payload.isBlank()) return
+        ic.commitText(payload, 1)
+        history.push(payload)
+        syncHistoryState()
     }
 
     override fun onDestroy() {
         audioRecorder.cancelRecording()
+        releaseModelJob?.cancel()
+        onDeviceSttManager.releaseFromMemory()
         transcriptionJob?.cancel()
         serviceJob.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)

@@ -1,0 +1,318 @@
+<title>Cadence Dusk Redesign</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: one narrow reading column; the live keyboard board is the hero, everything else explains it. */
+:root{
+  --bg:#F7F6FB; --surface:#FFFFFF; --ink:#1B1A22; --ink-2:#47455A; --ink-3:#6E6B80; --line:#DCD9E6;
+  --accent:#4A3FD1; --board:#FBFAFE; --key:#EAE8F2; --key-hi:#DDDAE9; --phone:#E9E6F2;
+  --d1:#3B45C4; --d2:#7C5CFA; --d3:#C9B6FF; --d4:#EDE6FF; --err:#B3261E;
+  --display:"Manrope",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0E0E13; --surface:#17171E; --ink:#ECEAF3; --ink-2:#BDBACB; --ink-3:#8E8B9C; --line:#2C2C36;
+  --accent:#B9A6FF; --board:#121218; --key:#25252F; --key-hi:#30303B; --phone:#1C1C24; --err:#F2B8B5; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0E0E13; --surface:#17171E; --ink:#ECEAF3; --ink-2:#BDBACB; --ink-3:#8E8B9C; --line:#2C2C36;
+  --accent:#B9A6FF; --board:#121218; --key:#25252F; --key-hi:#30303B; --phone:#1C1C24; --err:#F2B8B5; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px 64px}
+.wrap{max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:56px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:-0.01em}
+h1{font-size:clamp(28px,5vw,40px);font-weight:800}
+h2{font-size:24px;font-weight:700}
+h3{font-size:16px;font-weight:700}
+p{margin:0;max-width:65ch;color:var(--ink-2)}
+.eyebrow{font:600 12px/1 var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+code,.mono{font-family:var(--mono);font-size:12.5px}
+a{color:var(--accent)}
+header{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+header canvas{border-radius:22px;flex:none}
+header .t{display:flex;flex-direction:column;gap:6px;min-width:0}
+section{display:flex;flex-direction:column;gap:18px}
+
+/* Board demo */
+.stage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:760px){.stage{grid-template-columns:1fr}}
+.phone{background:var(--phone);border-radius:28px;padding:14px 10px 0;display:flex;flex-direction:column;gap:10px;min-width:0;overflow:hidden}
+.host{background:var(--surface);border-radius:16px;padding:12px 14px;font-size:13px;color:var(--ink-2);min-height:64px}
+.host b{color:var(--ink);font-weight:600}
+.caret{display:inline-block;width:2px;height:15px;background:var(--accent);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.board{position:relative;background:var(--board);border-radius:24px 24px 0 0;padding:8px 10px 12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.board canvas.glow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.rail,.main{position:relative;display:flex;align-items:center;gap:6px}
+.rail{height:40px}
+.chip{height:34px;border-radius:999px;background:var(--key);display:flex;align-items:center;gap:4px;padding:0 10px 0 12px;font:500 12px var(--body);color:var(--ink);white-space:nowrap;border:0}
+.chip svg{width:14px;height:14px}
+.status{flex:1;min-width:0;text-align:center;font:500 11.5px var(--body);color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.key{width:40px;height:40px;flex:none;border-radius:50%;background:var(--key);display:grid;place-items:center;border:0;color:var(--ink);cursor:pointer;transition:transform .15s cubic-bezier(.34,1.56,.64,1)}
+.key:active{transform:scale(.9)}
+.key[disabled]{opacity:.38;cursor:default}
+.key svg{width:19px;height:19px;fill:currentColor}
+.main{height:56px}
+.pill{flex:1;min-width:0;height:56px;border-radius:999px;position:relative;border:0;padding:0;cursor:pointer;background:var(--key);overflow:hidden}
+.pill canvas{position:absolute;inset:0;width:100%;height:100%}
+.pill .ico{position:absolute;inset:0;display:grid;place-items:center}
+.pill .ico svg{width:22px;height:22px;fill:var(--ink)}
+.stopdisc{width:32px;height:32px;border-radius:50%;background:#fff;display:grid;place-items:center}
+.stopdisc i{width:12px;height:12px;border-radius:3px;background:var(--d1)}
+.cap{font:600 12px var(--body);color:var(--ink-3);text-align:center;padding:2px 0 12px;background:var(--board)}
+.note{font-size:13px;color:var(--ink-3)}
+.try{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{font:600 13px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:8px 14px;cursor:pointer}
+.btn:focus-visible,.key:focus-visible,.pill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* Before/after table */
+.cmp{width:100%;border-collapse:collapse;font-size:14px}
+.cmp th,.cmp td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.cmp th{font:600 12px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.tablewrap{overflow-x:auto}
+
+/* Logo */
+.logos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media (max-width:760px){.logos{grid-template-columns:1fr}}
+.concept{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.concept.pick{border-color:var(--accent);border-width:2px}
+.concept svg,.concept canvas{width:96px;height:96px}
+.tag{font:600 11px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.pick .tag{color:var(--accent)}
+.sizes{display:flex;gap:18px;align-items:end;flex-wrap:wrap}
+.sizes figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px;font:500 11px var(--mono);color:var(--ink-3)}
+.swatches{display:flex;gap:0;border-radius:14px;overflow:hidden;height:56px}
+.swatches div{flex:1;display:flex;align-items:end;padding:6px 8px;font:500 10.5px var(--mono);color:#fff}
+.swatches div:nth-child(n+3){color:#1B1A22}
+ul.links{margin:0;padding-left:18px;color:var(--ink-2);display:flex;flex-direction:column;gap:6px}
+@media (prefers-reduced-motion: reduce){.caret{animation:none}}
+</style>
+
+<div class="wrap">
+  <header>
+    <canvas id="heroMark" width="176" height="176" style="width:88px;height:88px" aria-label="Cadence logo"></canvas>
+    <div class="t">
+      <span class="eyebrow">Cadence · redesign proposal · 29 Nov 2026</span>
+      <h1>Speak, and it writes.</h1>
+      <p>New voice board, motion and logo, built on Google's Gemini AI visual design guidance with Material 3 as a guide. The three boards below are live: tap a voice pill.</p>
+    </div>
+  </header>
+
+  <section aria-labelledby="board-h">
+    <span class="eyebrow">Voice board</span>
+    <h2 id="board-h">Two rows. Only what you need while dictating.</h2>
+    <div class="stage" id="stage"></div>
+    <div class="try">
+      <button class="btn" id="voiceBtn" type="button">Simulate a louder voice</button>
+      <span class="note">Gradient appears only while Cadence works. At rest the board is quiet.</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="motion-h">
+    <span class="eyebrow">Motion</span>
+    <h2 id="motion-h">Every motion has a start, an end, and a reason</h2>
+    <div class="tablewrap"><table class="cmp">
+      <thead><tr><th>Moment</th><th>What you see</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>Listening</td><td>Indigo → violet → lilac gradient drifts through the pill, faster when you speak; a radial ripple swells with your voice; a soft glow rises from the bottom edge.</td><td>Gemini guidance: "a rippling motion in a radial gradient can be used for voice waves".</td></tr>
+        <tr><td>Writing</td><td>A comet sweeps left to right: sharp bright leading edge, soft tail.</td><td>Directional gradients with "sharp, almost opaque leading edges that diffuse at the tail". No spinner.</td></tr>
+        <tr><td>Text lands</td><td>One short gradient bloom, then calm.</td><td>Confirms success without a toast.</td></tr>
+        <tr><td>Idle</td><td>Nothing moves. Thin gradient rim on the pill only.</td><td>Battery, focus. Reduce-motion turns all motion off.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="ba-h">
+    <span class="eyebrow">Before and after</span>
+    <h2 id="ba-h">What changed on the board</h2>
+    <div class="tablewrap"><table class="cmp">
+      <thead><tr><th></th><th>Before</th><th>After</th></tr></thead>
+      <tbody>
+        <tr><td>Height</td><td>~206 dp, 3 rows</td><td>~132 dp, 2 rows</td></tr>
+        <tr><td>Top controls</td><td>Mode pill, engine pill, settings</td><td>One chip (mode · engine), status, keyboard switch</td></tr>
+        <tr><td>Main controls</td><td>Switch, space, mic, delete, enter</td><td>Undo, redo, voice pill, delete, enter</td></tr>
+        <tr><td>While listening</td><td>Same buttons</td><td>Undo/redo become one Cancel</td></tr>
+        <tr><td>Password fields</td><td>Could go to the cloud</td><td>"Private · on phone", offline only</td></tr>
+        <tr><td>Spacing</td><td>Trailing space after every chunk</td><td>Leading space only when needed (no space key needed)</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="logo-h">
+    <span class="eyebrow">Logo</span>
+    <h2 id="logo-h">An open C of voice that closes into a text cursor</h2>
+    <p>Process: understand the product (a keyboard that turns speech into text, quietly, privately), the people (one hand, inside WhatsApp or Notes, seeing the icon at 24–48 dp next to Gboard), then explore, test small, test one-colour, pick.</p>
+    <div class="logos">
+      <div class="concept">
+        <span class="tag">Concept A · Rhythm bars</span>
+        <svg viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="22" fill="#171A4A"/><g fill="#C9B6FF"><rect x="22" y="40" width="8" height="16" rx="4"/><rect x="36" y="30" width="8" height="36" rx="4"/><rect x="50" y="36" width="8" height="24" rx="4"/></g><rect x="62" y="44" width="16" height="8" rx="4" fill="#fff"/></svg>
+        <p class="note">Bars settle into a text line. Clear story, but looks like every audio app and gets muddy at 24 dp.</p>
+      </div>
+      <div class="concept">
+        <span class="tag">Concept B · Ripple dot</span>
+        <svg viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="22" fill="#171A4A"/><circle cx="48" cy="48" r="8" fill="#fff"/><circle cx="48" cy="48" r="18" fill="none" stroke="#C9B6FF" stroke-width="4"/><circle cx="48" cy="48" r="28" fill="none" stroke="#7C5CFA" stroke-width="4" opacity=".7"/></svg>
+        <p class="note">Pretty, but says "audio" or "cast", not "typing".</p>
+      </div>
+      <div class="concept pick">
+        <span class="tag">Chosen · Open C + cursor</span>
+        <canvas id="pickMark" width="192" height="192"></canvas>
+        <p class="note">Says Cadence (C), voice (a ring of sound) and typing (the cursor). An early version with the cursor in the centre looked like a power button, so the cursor now sits in the opening.</p>
+      </div>
+    </div>
+    <div class="sizes" id="sizes"></div>
+    <div class="swatches" aria-label="Dusk gradient colours">
+      <div style="background:#3B45C4">#3B45C4</div><div style="background:#7C5CFA">#7C5CFA</div><div style="background:#C9B6FF">#C9B6FF</div><div style="background:#EDE6FF">#EDE6FF</div>
+    </div>
+  </section>
+
+  <section aria-labelledby="src-h">
+    <span class="eyebrow">Sources</span>
+    <h2 id="src-h">Where everything lives</h2>
+    <ul class="links">
+      <li>Code and docs: <a href="https://github.com/sidgonna/cadence/tree/claude/audit-redesign">github.com/sidgonna/cadence, branch claude/audit-redesign</a></li>
+      <li>Audit and gap list: <code>docs/AUDIT.md</code> · Design system: <code>docs/DESIGN.md</code> · Logo: <code>docs/brand/LOGO.md</code></li>
+      <li>Board code: <code>app/…/ui/keyboard/VoiceKeyboardScreen.kt</code> · Motion: <code>ui/keyboard/DuskMotion.kt</code></li>
+      <li>Guidance used: <a href="https://design.google/library/gemini-ai-visual-design">Gemini AI visual design</a>, <a href="https://9to5google.com/2025/02/10/pixel-gboard-voice-typing-toolbar-phones/">Gboard voice toolbar</a></li>
+      <li>This page is a design preview drawn in the browser. Real phone screenshots come after the build on your laptop.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+const ICONS={
+  undo:'<svg viewBox="0 0 960 960"><path d="M280,760L280,680L564,680Q627,680 673.5,640Q720,600 720,540Q720,480 673.5,440Q627,400 564,400L312,400L416,504L360,560L160,360L360,160L416,216L312,320L564,320Q661,320 730.5,383Q800,446 800,540Q800,634 730.5,697Q661,760 564,760L280,760Z"/></svg>',
+  redo:'<svg viewBox="0 0 960 960"><path d="M396,760Q299,760 229.5,697Q160,634 160,540Q160,446 229.5,383Q299,320 396,320L648,320L544,216L600,160L800,360L600,560L544,504L648,400L396,400Q333,400 286.5,440Q240,480 240,540Q240,600 286.5,640Q333,680 396,680L680,680L680,760L396,760Z"/></svg>',
+  close:'<svg viewBox="0 0 24 24"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z"/></svg>',
+  del:'<svg viewBox="0 0 24 24"><path d="M22,3H7C6.31,3 5.77,3.35 5.41,3.88L0,12l5.41,8.11C5.77,20.64 6.31,21 7,21h15c1.1,0 2,-0.9 2,-2V5C24,3.9 23.1,3 22,3zM19,15.59L17.59,17 14,13.41 10.41,17 9,15.59 12.59,12 9,8.41 10.41,7 14,10.59 17.59,7 19,8.41 15.41,12 19,15.59z"/></svg>',
+  enter:'<svg viewBox="0 0 24 24"><path d="M19,7v4H5.83l3.58,-3.59L8,6l-6,6 6,6 1.41,-1.41L5.83,13H21V7z"/></svg>',
+  kb:'<svg viewBox="0 0 24 24"><path d="M20,5H4C2.9,5 2,5.9 2,7v10c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V7C22,5.9 21.1,5 20,5zM11,8h2v2h-2V8zM11,11h2v2h-2v-2zM8,8h2v2H8V8zM8,11h2v2H8v-2zM7,13H5v-2h2v2zM7,10H5V8h2v2zM16,17H8v-2h8v2zM16,13h-2v-2h2v2zM16,10h-2V8h2v2zM19,13h-2v-2h2v2zM19,10h-2V8h2v2z"/></svg>',
+  mic:'<svg viewBox="0 0 24 24"><path d="M12,14c1.66,0 3,-1.34 3,-3V5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3z M17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z"/></svg>',
+  chev:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7,10l5,5 5,-5z"/></svg>'
+};
+const DUSK=['#3B45C4','#7C5CFA','#C9B6FF','#EDE6FF'];
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+const boards=[
+  {state:'idle', cap:'At rest', host:'<b>Riya:</b> are we still on for Monday?<br>Sure, let\'s review the design then<span class="caret"></span>', status:'', undo:true},
+  {state:'listen', cap:'Listening', host:'<b>Riya:</b> are we still on for Monday?<br><span class="caret"></span>', status:'Listening  0:04'},
+  {state:'write', cap:'Writing', host:'<b>Riya:</b> are we still on for Monday?<br><span class="caret"></span>', status:'Writing'}
+];
+const stage=document.getElementById('stage');
+boards.forEach((b,i)=>{
+  const ph=document.createElement('div'); ph.className='phone';
+  ph.innerHTML=`<div class="host">${b.host}</div>
+  <div class="board"><canvas class="glow"></canvas>
+    <div class="rail"><button class="chip" type="button" aria-label="Options: Smart, Groq">Smart · Groq ${ICONS.chev}</button>
+      <div class="status" aria-live="polite">${b.status}</div>
+      <button class="key" type="button" aria-label="Switch keyboard">${ICONS.kb}</button></div>
+    <div class="main">
+      <span class="left" style="display:flex;gap:6px;width:86px"></span>
+      <button class="pill" type="button" aria-label="Start speaking"><canvas></canvas><span class="ico"></span></button>
+      <button class="key" type="button" aria-label="Delete">${ICONS.del}</button>
+      <button class="key" type="button" aria-label="Enter">${ICONS.enter}</button>
+    </div></div><div class="cap">${b.cap}</div>`;
+  stage.appendChild(ph);
+  b.el=ph; b.level=0; b.phase=Math.random(); b.bloom=0;
+  b.pill=ph.querySelector('.pill'); b.cv=b.pill.querySelector('canvas'); b.glow=ph.querySelector('canvas.glow');
+  b.left=ph.querySelector('.left'); b.ico=ph.querySelector('.ico'); b.statusEl=ph.querySelector('.status');
+  b.pill.addEventListener('click',()=>advance(b));
+  render(b);
+});
+function render(b){
+  b.left.innerHTML = b.state==='listen'
+    ? `<button class="key" type="button" aria-label="Cancel">${ICONS.close}</button>`
+    : `<button class="key" type="button" aria-label="Undo" ${b.undo?'':'disabled'}>${ICONS.undo}</button><button class="key" type="button" aria-label="Redo" disabled>${ICONS.redo}</button>`;
+  b.ico.innerHTML = b.state==='listen' ? '<span class="stopdisc"><i></i></span>' : ICONS.mic;
+  b.ico.style.opacity = b.state==='write' ? .45 : 1;
+  b.pill.setAttribute('aria-label', b.state==='listen'?'Stop and write':b.state==='write'?'Writing':'Start speaking');
+  const c=b.left.querySelector('[aria-label=Cancel]'); if(c) c.onclick=()=>{b.state='idle';b.statusEl.textContent='';render(b)};
+}
+function advance(b){
+  if(b.state==='idle'){b.state='listen';b.t0=performance.now();}
+  else if(b.state==='listen'){b.state='write';b.statusEl.textContent='Writing';
+    setTimeout(()=>{b.state='commit';b.bloom=1;b.undo=true;b.statusEl.textContent='';
+      const host=b.el.querySelector('.host'); host.innerHTML='<b>Riya:</b> are we still on for Monday?<br>Yes, Monday works. Let\'s review the design together<span class="caret"></span>';
+      render(b); setTimeout(()=>{b.state='idle';render(b)},450);},1600);}
+  render(b);
+}
+let loud=false;
+document.getElementById('voiceBtn').addEventListener('click',e=>{loud=!loud;e.target.textContent=loud?'Simulate a quiet room':'Simulate a louder voice'});
+
+function fit(cv){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;const w=Math.max(1,Math.round(r.width*d)),h=Math.max(1,Math.round(r.height*d));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}return [w,h];}
+function rr(ctx,w,h){const r=h/2;ctx.beginPath();ctx.moveTo(r,0);ctx.lineTo(w-r,0);ctx.arc(w-r,r,r,-Math.PI/2,Math.PI/2);ctx.lineTo(r,h);ctx.arc(r,r,r,Math.PI/2,Math.PI*1.5);ctx.closePath();}
+function drawPill(b,t){
+  const [w,h]=fit(b.cv),ctx=b.cv.getContext('2d');ctx.clearRect(0,0,w,h);
+  const key=css('--key'); ctx.save(); rr(ctx,w,h); ctx.clip();
+  ctx.fillStyle=key; ctx.fillRect(0,0,w,h);
+  const st=b.state;
+  if(st==='idle'){
+    ctx.restore(); ctx.save(); const lw=1.5*(devicePixelRatio||1);
+    const g=ctx.createConicGradient?ctx.createConicGradient(t/4000,w/2,h/2):null;
+    if(g){DUSK.concat(DUSK[0]).forEach((c,i,a)=>g.addColorStop(i/(a.length-1),c));ctx.strokeStyle=g;} else ctx.strokeStyle=DUSK[1];
+    ctx.lineWidth=lw; ctx.translate(lw/2,lw/2); rr(ctx,w-lw,h-lw); ctx.globalAlpha=.9; ctx.stroke();
+  } else if(st==='listen'||st==='commit'){
+    const shift=reduce?0:(b.phase*w*2);
+    const g=ctx.createLinearGradient(-shift,0,-shift+w*4,0);
+    [0,1,2,3,2,1,0].forEach((ci,i,a)=>g.addColorStop(i/(a.length-1),DUSK[ci]));
+    ctx.globalAlpha= st==='commit'? b.bloom:1; ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+    if(st==='listen'){
+      ctx.globalAlpha=.28*(1-b.level); ctx.fillStyle='#000'; ctx.fillRect(0,0,w,h);
+      const s=.55+b.level*.9, R=h*1.1*s; const rg=ctx.createRadialGradient(w/2,h/2,0,w/2,h/2,R);
+      rg.addColorStop(0,'rgba(255,255,255,.55)');rg.addColorStop(.5,'rgba(201,182,255,.25)');rg.addColorStop(1,'rgba(201,182,255,0)');
+      ctx.globalAlpha=.35+b.level*.65; ctx.fillStyle=rg; ctx.fillRect(0,0,w,h);
+    }
+  } else if(st==='write'){
+    const cw=w*.65, x=reduce? w*.2 : -cw+b.phase*(w+cw);
+    const g=ctx.createLinearGradient(x,0,x+cw,0);
+    g.addColorStop(0,'rgba(124,92,250,0)');g.addColorStop(.55,'rgba(124,92,250,.22)');g.addColorStop(.9,'rgba(201,182,255,.8)');g.addColorStop(.985,DUSK[3]);g.addColorStop(1,'rgba(237,230,255,0)');
+    ctx.fillStyle=g; ctx.fillRect(x,0,cw,h);
+  }
+  ctx.restore();
+}
+function drawGlow(b){
+  const [w,h]=fit(b.glow),ctx=b.glow.getContext('2d');ctx.clearRect(0,0,w,h);
+  const s = b.state==='listen'? .35+b.level*.65 : b.state==='write'? .35 : b.state==='commit'? .35+b.bloom*.5 : 0;
+  if(s<.01) return;
+  const gh=h*(.55+s*.45); const g=ctx.createLinearGradient(0,h-gh,0,h);
+  g.addColorStop(0,'rgba(124,92,250,0)');g.addColorStop(.55,'rgba(124,92,250,.10)');g.addColorStop(.85,'rgba(124,92,250,.28)');g.addColorStop(1,'rgba(59,69,196,.45)');
+  ctx.globalAlpha=s; ctx.fillStyle=g; ctx.fillRect(0,h-gh,w,gh);
+}
+let last=performance.now();
+function frame(t){
+  const dt=Math.min(.05,(t-last)/1000); last=t;
+  boards.forEach(b=>{
+    const target = b.state==='listen' ? (loud? .75:.35)+ .25*Math.abs(Math.sin(t/180+b.phase*9))*Math.abs(Math.sin(t/410)) : 0;
+    b.level += (target-b.level)*(target>b.level? .5:.12);
+    if(b.state==='listen') b.phase=(b.phase+dt*(.22+b.level*.9))%1;
+    if(b.state==='write') b.phase=(b.phase+dt*.85)%1;
+    if(b.state==='commit') b.bloom=Math.max(0,b.bloom-dt/0.42);
+    if(b.state==='listen'&&b.t0){const s=Math.floor((t-b.t0)/1000)+4;b.statusEl.textContent=`Listening  ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;}
+    drawPill(b,t); drawGlow(b);
+  });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* Logo, drawn exactly like the Android vector (108-unit grid). */
+function drawMark(cv,{bg=true,mono=null,cursor='#fff'}={}){
+  const ctx=cv.getContext('2d'),S=cv.width/108; ctx.setTransform(S,0,0,S,0,0); ctx.clearRect(0,0,108,108);
+  if(bg){const g=ctx.createLinearGradient(0,0,108,108);g.addColorStop(0,'#0E0E13');g.addColorStop(.6,'#171A4A');g.addColorStop(1,'#2B2F86');ctx.fillStyle=g;ctx.fillRect(0,0,108,108);}
+  const cx=50,cy=54,r=22,gap=50*Math.PI/180;
+  ctx.lineWidth=8.5; ctx.lineCap='round';
+  if(mono){ctx.strokeStyle=mono;}
+  else if(ctx.createConicGradient){const g=ctx.createConicGradient(0,cx,cy);
+    [[0,'#F4F0FF'],[.139,'#F4F0FF'],[.356,'#C9B6FF'],[.587,'#7C5CFA'],[.861,'rgba(59,69,196,.6)'],[1,'rgba(59,69,196,.6)']].forEach(([o,c])=>g.addColorStop(o,c));ctx.strokeStyle=g;}
+  else ctx.strokeStyle='#C9B6FF';
+  ctx.beginPath(); ctx.arc(cx,cy,r,gap,2*Math.PI-gap); ctx.stroke();
+  ctx.fillStyle=mono||cursor; const x=68.25,y=43.5,w=7.5,h=21,rad=3.75;
+  ctx.beginPath(); ctx.moveTo(x,y+rad); ctx.arc(x+rad,y+rad,rad,Math.PI,0); ctx.lineTo(x+w,y+h-rad); ctx.arc(x+rad,y+h-rad,rad,0,Math.PI); ctx.closePath(); ctx.fill();
+}
+drawMark(document.getElementById('heroMark'));
+const pick=document.getElementById('pickMark'); drawMark(pick); pick.style.borderRadius='22px';
+const sizes=document.getElementById('sizes');
+[[96,'96 dp','22px'],[48,'48 dp','50%'],[32,'32 dp','50%'],[24,'24 dp','50%']].forEach(([s,l,rad])=>{
+  const f=document.createElement('figure'),c=document.createElement('canvas');c.width=s*2;c.height=s*2;c.style.width=s+'px';c.style.height=s+'px';c.style.borderRadius=rad;drawMark(c);f.append(c,l);sizes.appendChild(f);
+});
+{const f=document.createElement('figure'),c=document.createElement('canvas');c.width=96;c.height=96;c.style.cssText='width:48px;height:48px;border-radius:50%;background:#E3DDF4';drawMark(c,{bg:false,mono:'#3B2F8F'});f.append(c,'Themed icon');sizes.appendChild(f);}
+</script>
