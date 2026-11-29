@@ -98,7 +98,7 @@ class GeminiInputMethodService : InputMethodService(),
     private var canUndo by mutableStateOf(false)
     private var canRedo by mutableStateOf(false)
 
-    private val audioRecorder by lazy {
+    private val audioRecorder: AudioRecorderManager by lazy {
         AudioRecorderManager(
             context = this,
             signal = voiceSignal,

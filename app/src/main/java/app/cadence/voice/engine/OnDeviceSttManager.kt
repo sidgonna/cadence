@@ -23,8 +23,8 @@ class OnDeviceSttManager(private val context: Context) {
         private const val MODEL_DIR_NAME = "vosk-model-small-en-us"
         // Official Vosk host for the small English model (~40 MB zip, ~68 MB unpacked)
         const val MODEL_DOWNLOAD_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-        // SHA-256 of the zip above. Set from a verified download; when set, any other file is rejected.
-        const val MODEL_SHA256 = ""
+        // SHA-256 of vosk-model-small-en-us-0.15.zip; any other file is rejected before extraction.
+        const val MODEL_SHA256 = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
         private const val READY_MARKER = ".cadence-ready"
         private const val MAX_DOWNLOAD_BYTES = 120L * 1024 * 1024
 
