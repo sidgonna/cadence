@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
-    android:settingsActivity="com.gemini.voicetype.ui.settings.MainActivity">
+    android:settingsActivity="app.cadence.voice.ui.settings.MainActivity">
     <subtype
         android:label="@string/subtype_generic"
         android:imeSubtypeLocale="en_US"

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.GeminiVoiceType" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0A0F16</item>
-        <item name="android:statusBarColor">#0A0F16</item>
-        <item name="android:navigationBarColor">#0A0F16</item>
+        <item name="android:windowBackground">#0E0E13</item>
+        <item name="android:statusBarColor">#0E0E13</item>
+        <item name="android:navigationBarColor">#0E0E13</item>
     </style>
 
     <!-- Translucent floating theme for GeminiInputMethodService eliminating black borders -->

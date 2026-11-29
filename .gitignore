@@ -22,3 +22,8 @@ __pycache__/
 /dump_*.xml
 audit_screenshots/*.xml
 audit_screenshots/flows/*.xml
+
+# Release signing (never commit)
+keystore.properties
+*.jks
+*.keystore

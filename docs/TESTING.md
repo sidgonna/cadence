@@ -1,54 +1,23 @@
-# Cadence testing strategy
+# Testing
 
-Product: **Cadence Voice IME** (`com.gemini.voicetype`). One-engineer pyramid. **No Hilt** unless the app already has DI. Prefer **fakes over mocks**.
+| Layer | What | Command |
+|---|---|---|
+| Unit (JVM) | Router (password rule), spacing, undo history, formatter guard, safe unzip, Vosk helpers, format gate, Gemini payloads | `./gradlew testDebugUnitTest` |
+| Compile | Every change | `./gradlew compileDebugKotlin` |
+| Release build | Deps / native / R8 changes; record APK size | `./gradlew :app:assembleRelease` |
+| Phone QA | IME UI changes | Checklist below |
 
-## Baseline
+## Phone QA checklist (before calling IME UI done)
 
-| Layer | Status |
-|---|---|
-| Local unit | `GeminiPayloadTest.kt` (JUnit4) |
-| `androidTest` | Missing (runner/Espresso deps only) |
-| Compose UI test | `ui-test-manifest` present; `ui-test-junit4` absent until first UI test |
-| Robolectric / UIAutomator / Baseline Profiles | Absent |
-| Manual QA | `adb` + host app + screencap → `audit_screenshots/` |
+1. `adb devices` shows a phone. Install: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+2. In WhatsApp or Notes: board floats over the app, no black scrim, app content not covered oddly.
+3. Idle → tap pill → speak → tap: gradient flows and reacts to voice, Writing comet, text lands with one space.
+4. Undo removes the last dictated chunk; Redo puts it back; typing by hand then Undo does nothing harmful.
+5. Cancel (✕) while listening discards the take.
+6. Password field (e.g. a login form): chip shows "Private · on phone"; with no offline model, dictation is refused with a message.
+7. Options chip: mode and engine change; Settings opens.
+8. Light and dark (Settings theme toggle and System).
+9. TalkBack on: every key is announced and activatable, status changes are read out.
+10. Developer options → Animator duration scale off: no motion, everything still works.
 
-## Now
-
-1. Every change: `compileDebugKotlin` (see `AGENTS.md`).
-2. Logic changes: `testDebugUnitTest`.
-3. IME UI-done: `adb devices` must be non-empty (last audit: Vivo V2207). Keepers only in `audit_screenshots/`. Never PNG in repo root.
-4. Dep/native/R8 change: `:app:assembleRelease` and record honest size (~18.6 MB with Vosk).
-
-## Next
-
-- Compose `ui-test-junit4` for **settings** only, with fake state.
-- Interfaces + fakes for API/prefs (no Hilt).
-- Optional `scripts/verify.bat` chaining compile + unitTest.
-
-## Later (Play)
-
-- UIAutomator E2E (~5 journeys) on a device.
-- Macrobenchmark + Baseline Profiles on physical hardware.
-- Real upload signing; target API 36 before Play’s gate.
-
-## Commands
-
-```bat
-set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17.0.16.8-hotspot
-.\gradlew.bat compileDebugKotlin
-.\gradlew.bat testDebugUnitTest
-.\gradlew.bat :app:assembleRelease
-```
-
-Device required:
-
-```bat
-.\gradlew.bat connectedDebugAndroidTest
-```
-
-## Sources
-
-- https://developer.android.com/training/testing/fundamentals
-- https://developer.android.com/develop/ui/compose/testing
-- https://developer.android.com/training/testing/ui-automator
-- https://developer.android.com/topic/performance/reduce-apk-size
+Screenshots for docs go in `docs/images/`. Never commit screenshots of unmasked API keys.

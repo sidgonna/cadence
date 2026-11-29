@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""
+Cadence icon set: one source of truth for every UI icon.
+
+Writes Android VectorDrawables to app/src/main/res/drawable/ and a preview page
+docs/brand/icons/preview.html. Run from the repo root:
+
+    python3 docs/brand/icons/build_icons.py
+
+Grid (see docs/brand/ICONS.md): 24 x 24 viewport, 2 px safe padding, 2 px stroke,
+round caps and joins, 2 px corner radius, outline by default. Keep new icons on this grid.
+"""
+import html
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+DRAWABLE = ROOT / "app/src/main/res/drawable"
+PREVIEW = ROOT / "docs/brand/icons/preview.html"
+
+S, F = "stroke", "fill"
+
+# name -> (label, [(mode, pathData)])
+ICONS = {
+    "ic_mic": ("Speak", [
+        (S, "M12,3a3,3 0 0 1 3,3v5a3,3 0 0 1 -6,0v-5a3,3 0 0 1 3,-3z"),
+        (S, "M5.5,11a6.5,6.5 0 0 0 13,0"),
+        (S, "M12,17.5V21"),
+    ]),
+    "ic_stop": ("Stop", [
+        (F, "M8,6h8a2,2 0 0 1 2,2v8a2,2 0 0 1 -2,2h-8a2,2 0 0 1 -2,-2v-8a2,2 0 0 1 2,-2z"),
+    ]),
+    "ic_close": ("Cancel", [(S, "M6.5,6.5L17.5,17.5M17.5,6.5L6.5,17.5")]),
+    "ic_undo": ("Undo", [
+        (S, "M8.5,13.5L4,9l4.5,-4.5"),
+        (S, "M4,9h10.5a5.5,5.5 0 0 1 0,11H11"),
+    ]),
+    "ic_redo": ("Redo", [
+        (S, "M15.5,13.5L20,9l-4.5,-4.5"),
+        (S, "M20,9H9.5a5.5,5.5 0 0 0 0,11H13"),
+    ]),
+    "ic_backspace": ("Delete", [
+        (S, "M8.6,5H19a2,2 0 0 1 2,2v10a2,2 0 0 1 -2,2H8.6a1.5,1.5 0 0 1 -1.15,-0.54L2.5,12l4.95,-6.46A1.5,1.5 0 0 1 8.6,5z"),
+        (S, "M11.5,9.5l5,5M16.5,9.5l-5,5"),
+    ]),
+    "ic_keyboard_return": ("Enter", [
+        (S, "M20,5v6a3,3 0 0 1 -3,3H5"),
+        (S, "M9,10l-4,4l4,4"),
+    ]),
+    "ic_keyboard": ("Keyboard", [
+        (S, "M4,6h16a2,2 0 0 1 2,2v8a2,2 0 0 1 -2,2h-16a2,2 0 0 1 -2,-2v-8a2,2 0 0 1 2,-2z"),
+        (S, "M6.5,10h0.01M10,10h0.01M14,10h0.01M17.5,10h0.01M8,14h8"),
+    ]),
+    "ic_keyboard_switch": ("Switch keyboard", [
+        (S, "M4,3h16a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2h-16a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z"),
+        (S, "M6.5,7h0.01M10,7h0.01M14,7h0.01M17.5,7h0.01M8,10.5h8"),
+        (S, "M9,18l3,3l3,-3"),
+    ]),
+    "ic_arrow_drop_down": ("Open options", [(S, "M7,10l5,5l5,-5")]),
+    "ic_check": ("Selected", [(S, "M5,12.5l4.5,4.5L19,7.5")]),
+    "ic_check_circle": ("Done", [
+        (S, "M12,3a9,9 0 1 1 0,18a9,9 0 1 1 0,-18z"),
+        (S, "M8,12.25l2.75,2.75L16,9.75"),
+    ]),
+    "ic_lock": ("Private field", [
+        (S, "M6.5,10h11a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2h-11a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z"),
+        (S, "M8,10V7a4,4 0 0 1 8,0v3"),
+        (S, "M12,14.5v2"),
+    ]),
+    "ic_settings": ("Settings", [
+        (S, "M4,7h9M17,7h3M4,17h3M11,17h9"),
+        (S, "M15,5a2,2 0 1 1 0,4a2,2 0 1 1 0,-4z"),
+        (S, "M9,15a2,2 0 1 1 0,4a2,2 0 1 1 0,-4z"),
+    ]),
+    "ic_contrast": ("Theme", [
+        (S, "M12,3a9,9 0 1 1 0,18a9,9 0 1 1 0,-18z"),
+        (F, "M12,3a9,9 0 0 1 0,18z"),
+    ]),
+    "ic_sparkle": ("Smart / Gemini", [
+        (S, "M12,3.5C12.6,8.2 15.8,11.4 20.5,12C15.8,12.6 12.6,15.8 12,20.5C11.4,15.8 8.2,12.6 3.5,12C8.2,11.4 11.4,8.2 12,3.5z"),
+    ]),
+    "ic_bolt": ("Groq (fast)", [(S, "M13,2.5L5,13.5h6l-1,8l8,-11h-6z")]),
+    "ic_phone": ("On phone (offline)", [
+        (S, "M8,2.5h8a2,2 0 0 1 2,2v15a2,2 0 0 1 -2,2h-8a2,2 0 0 1 -2,-2v-15a2,2 0 0 1 2,-2z"),
+        (S, "M11,18.5h2"),
+    ]),
+    "ic_translate": ("Translate", [
+        (S, "M3,5.5h10M8,3.5v2"),
+        (S, "M11,5.5c-0.6,3.4 -2.9,6.4 -6,8"),
+        (S, "M5.5,8.5c1.1,2 2.9,3.6 5,4.5"),
+        (S, "M12.5,20.5l4,-9l4,9M14,17.2h5"),
+    ]),
+    "ic_cloud_download": ("Download model", [
+        (S, "M8,18.5H7a4,4 0 0 1 -0.5,-7.97A6,6 0 0 1 17.8,9.5A4.5,4.5 0 0 1 17,18.5h-1"),
+        (S, "M12,11.5v9M9,17.5l3,3l3,-3"),
+    ]),
+    "ic_delete": ("Remove", [
+        (S, "M4,6.5h16"),
+        (S, "M9,6.5V4.5a1,1 0 0 1 1,-1h4a1,1 0 0 1 1,1v2"),
+        (S, "M6,6.5l0.9,12.6a2,2 0 0 0 2,1.9h6.2a2,2 0 0 0 2,-1.9L18,6.5"),
+        (S, "M10,10.5v6M14,10.5v6"),
+    ]),
+    "ic_open_in_new": ("Open link", [
+        (S, "M13.5,4H20v6.5M20,4l-8.5,8.5"),
+        (S, "M18,14v4a2,2 0 0 1 -2,2H6a2,2 0 0 1 -2,-2V8a2,2 0 0 1 2,-2h4"),
+    ]),
+    "ic_visibility": ("Show key", [
+        (S, "M2.5,12C4.5,7.6 8,5.5 12,5.5s7.5,2.1 9.5,6.5c-2,4.4 -5.5,6.5 -9.5,6.5s-7.5,-2.1 -9.5,-6.5z"),
+        (S, "M12,9a3,3 0 1 1 0,6a3,3 0 1 1 0,-6z"),
+    ]),
+    "ic_visibility_off": ("Hide key", [
+        (S, "M6.6,6.9C4.9,8 3.5,9.7 2.5,12c2,4.4 5.5,6.5 9.5,6.5c1.9,0 3.6,-0.5 5.1,-1.4M10,5.7c0.6,-0.1 1.3,-0.2 2,-0.2c4,0 7.5,2.1 9.5,6.5c-0.5,1.1 -1.1,2.1 -1.8,3"),
+        (S, "M9.9,9.9a3,3 0 0 0 4.2,4.2"),
+        (S, "M3.5,3.5l17,17"),
+    ]),
+}
+
+# Old Material glyphs that nothing uses any more.
+REMOVE = ["ic_memory", "ic_keyboard_arrow_up", "ic_space_bar", "ic_theme_toggle"]
+
+
+def vector_xml(parts):
+    out = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        "<!-- Cadence icon set. Generated by docs/brand/icons/build_icons.py; edit there, not here. -->",
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"',
+        '    android:width="24dp"',
+        '    android:height="24dp"',
+        '    android:viewportWidth="24"',
+        '    android:viewportHeight="24">',
+    ]
+    for mode, d in parts:
+        if mode == S:
+            out += [
+                "    <path",
+                '        android:strokeColor="#FFFFFFFF"',
+                '        android:strokeWidth="2"',
+                '        android:strokeLineCap="round"',
+                '        android:strokeLineJoin="round"',
+                '        android:fillColor="#00000000"',
+                f'        android:pathData="{d}" />',
+            ]
+        else:
+            out += ["    <path", '        android:fillColor="#FFFFFFFF"', f'        android:pathData="{d}" />']
+    out.append("</vector>")
+    return "\n".join(out) + "\n"
+
+
+def svg(parts, size, color):
+    body = []
+    for mode, d in parts:
+        if mode == S:
+            body.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>')
+        else:
+            body.append(f'<path d="{d}" fill="{color}"/>')
+    return f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" aria-hidden="true">{"".join(body)}</svg>'
+
+
+def old_svg(name, size, color):
+    p = DRAWABLE / f"{name}.xml"
+    old = pathlib.Path(__file__).with_name("old") / f"{name}.xml"
+    src = old if old.exists() else None
+    if src is None:
+        return ""
+    text = src.read_text()
+    vb = re.search(r'viewportWidth="([\d.]+)"', text)
+    vbs = vb.group(1) if vb else "24"
+    paths = re.findall(r'pathData="([^"]+)"', text)
+    body = "".join(f'<path d="{d}" fill="{color}"/>' for d in paths)
+    return f'<svg width="{size}" height="{size}" viewBox="0 0 {vbs} {vbs}" aria-hidden="true">{body}</svg>'
+
+
+def preview():
+    rows = []
+    for name, (label, parts) in ICONS.items():
+        sizes = "".join(f'<span class="s">{svg(parts, z, "currentColor")}</span>' for z in (16, 20, 24, 32))
+        before = old_svg(name if name != "ic_phone" else "ic_memory", 24, "currentColor")
+        rows.append(
+            f'<tr><td class="b">{before}</td><td class="n">{sizes}</td>'
+            f'<td><b>{html.escape(label)}</b><br><code>{name}</code></td></tr>'
+        )
+    board = "".join(
+        f'<span class="key">{svg(ICONS[n][1], 24, "currentColor")}</span>'
+        for n in ["ic_undo", "ic_redo", "ic_mic", "ic_backspace", "ic_keyboard_return", "ic_keyboard_switch"]
+    )
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cadence Icons</title>
+<style>
+:root{{--bg:#F6F5FA;--card:#fff;--text:#17161D;--muted:#5F5D6B;--line:#DCDAE6;--key:#E6E3EF;--accent:#4A3FD1}}
+@media (prefers-color-scheme: dark){{:root:not([data-theme="light"]){{--bg:#0E0E13;--card:#17171E;--text:#EDECF3;--muted:#A3A1B2;--line:#2B2A36;--key:#24242E;--accent:#B9A6FF}}}}
+:root[data-theme="dark"]{{--bg:#0E0E13;--card:#17171E;--text:#EDECF3;--muted:#A3A1B2;--line:#2B2A36;--key:#24242E;--accent:#B9A6FF}}
+*{{box-sizing:border-box}} body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}}
+main{{max-width:880px;margin:0 auto;padding:28px 16px 60px}} h1{{font-size:26px;margin:0 0 6px}} p{{color:var(--muted);margin:0 0 18px}}
+.board{{display:flex;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:16px;margin-bottom:20px}}
+.key{{width:48px;height:48px;border-radius:50%;background:var(--key);display:grid;place-items:center}}
+table{{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}}
+th,td{{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}}
+th{{font-size:13px;color:var(--muted);font-weight:600}} td.b{{color:var(--muted);width:70px}} .s{{display:inline-grid;place-items:center;margin-right:14px;color:var(--text)}}
+code{{color:var(--muted);font-size:12px}} .wrap{{overflow-x:auto}}
+</style></head><body><main>
+<h1>Cadence icons</h1>
+<p>{len(ICONS)} custom icons on one grid: 24 px, 2 px stroke, round caps and joins, 2 px corners. Spec and process: <code>docs/brand/ICONS.md</code>.</p>
+<div class="board" aria-label="Icons on the voice board">{board}</div>
+<div class="wrap"><table><thead><tr><th>Before</th><th>New at 16, 20, 24, 32</th><th>Use</th></tr></thead><tbody>
+{''.join(rows)}
+</tbody></table></div>
+</main></body></html>
+"""
+
+
+def main():
+    for name, (_, parts) in ICONS.items():
+        (DRAWABLE / f"{name}.xml").write_text(vector_xml(parts))
+    for name in REMOVE:
+        f = DRAWABLE / f"{name}.xml"
+        if f.exists():
+            f.unlink()
+    PREVIEW.write_text(preview())
+    print(f"wrote {len(ICONS)} icons, removed {len(REMOVE)}, preview at {PREVIEW.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

@@ -24,9 +24,11 @@
 -dontwarn kotlinx.coroutines.**
 -keep class kotlinx.coroutines.** { *; }
 
-# --- 5. Privacy & Security: Strip verbose/debug logs in release builds ---
+# --- 5. Privacy & Security: release keeps only Log.e (no sizes, models or timings in logcat) ---
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
+    public static int i(...);
+    public static int w(...);
 }

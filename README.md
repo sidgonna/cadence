@@ -1,112 +1,66 @@
-# Cadence
+<p align="center"><img src="docs/brand/cadence-mark-on-dusk.svg" width="96" alt="Cadence logo"></p>
 
-**Cadence** (`com.gemini.voicetype`) is a dedicated Android voice-typing keyboard (Input Method Editor). Tap any text field in any app — WhatsApp, Notes, Slack, Chrome, Messages — tap the mic, speak, and Cadence commits clean text straight into the editor.
+<h1 align="center">Cadence</h1>
+<p align="center">A voice keyboard for Android. Tap, speak, and your words appear in any app.</p>
 
-Not a chatbot. Not a full QWERTY keyboard. Just a compact, floating voice capsule with an amplitude-driven visualizer, light and dark theme parity, and one-tap return to your regular keyboard.
+<p align="center"><img src="docs/images/voice-board.png" width="720" alt="Cadence voice board: idle, listening, writing"></p>
 
----
+## What it does
 
-## Screenshots
+- **Works in every app.** WhatsApp, Notes, Gmail, Chrome: Cadence is a keyboard, so it types wherever you can.
+- **Three engines, your choice.** On phone (offline, private), Groq (very fast), or Gemini (most accurate). Cloud engines use **your own free API key**.
+- **Three modes.** Smart (removes "um", adds punctuation), Verbatim (word for word), Translate (speak any language, get your chosen one).
+- **Simple board.** One big voice button, undo/redo, delete, enter, and one options chip. That's it.
+- **Private by design.** Passwords are always transcribed on the phone. No accounts, no analytics, no ads. [Privacy policy](PRIVACY.md).
 
-| Settings (Dark) | Settings (Light) | Keyboard Capsule (Dark) | Keyboard Capsule (Light) | On-Device Security |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="audit_screenshots/flows/emu_01_settings_dark.png" width="170" alt="Cadence Settings Dark" /> | <img src="audit_screenshots/flows/now_07_settings_light.png" width="170" alt="Cadence Settings Light" /> | <img src="audit_screenshots/flows/now_16_ime_dark_crop.png" width="170" alt="Cadence Keyboard Dark" /> | <img src="audit_screenshots/flows/now_17_ime_dictation_light.png" width="170" alt="Cadence Keyboard Light" /> | <img src="audit_screenshots/flows/now_06_security_dark.png" width="170" alt="Cadence Security Dialog" /> |
+## Install
 
----
+1. Download the latest `cadence-*.apk` from [Releases](https://github.com/sidgonna/cadence/releases) and open it (allow "Install unknown apps" if asked).
+2. Open **Cadence**, follow *Getting started*: enable the keyboard, select it, allow the microphone.
+3. Pick an engine:
+   - **On phone:** tap it and download the offline English model (~40 MB, once).
+   - **Groq / Gemini:** paste a free key from [Groq Console](https://console.groq.com/keys) or [Google AI Studio](https://aistudio.google.com/app/apikey).
 
-## Speech Engines (Bring Your Own Key — or Go Offline)
+Android 8.0 or newer. APK ~11 MB (includes the offline speech engine; the model itself downloads on demand).
 
-Cadence bundles **no API keys** and routes audio directly from your device to the provider you choose (or keeps everything on-device):
+## Use
 
-| Engine | Models & Endpoint | Best For |
-| --- | --- | --- |
-| **Google Gemini** | `gemini-3.5-transcribe` via the official [Interactions API](https://ai.google.dev/gemini-api/docs/transcribe) (`/v1beta/interactions`, `store: false`), with automatic `gemini-3.5-flash` fallback and Translate mode | High-accuracy dictation with native Smart/Verbatim modes and cross-lingual translation |
-| **Groq Cloud** | `whisper-large-v3-turbo` (`/openai/v1/audio/transcriptions`) + `llama-3.1-8b-instant` formatting (`/openai/v1/chat/completions`) | Ultra-low-latency cloud dictation |
-| **On-Device Offline** | Local Kaldi ASR via [Vosk](https://alphacephei.com/vosk/) (`vosk-android`) with on-demand English model download (`vosk-model-small-en-us-0.15`, ~40 MB) | Zero-network, fully local voice typing |
+| Do | How |
+|---|---|
+| Dictate | Tap the voice pill, speak, tap again |
+| Cancel a take | Tap ✕ while listening |
+| Undo / redo | ↶ / ↷ |
+| Change mode or engine | Tap the chip at top left |
+| Back to your normal keyboard | Tap ⌨ (hold for the keyboard list) |
 
----
+## Build from source
 
-## Three Dictation Modes
-
-- **Smart** — Removes filler words (*"um"*, *"uh"*), handles self-corrections, fixes punctuation/casing, and formats spoken lists cleanly.
-- **Verbatim** — Exact word-for-word transcript as spoken.
-- **Translate** — Speak naturally in any language and output directly in your chosen target language.
-
----
-
-## Privacy & Security
-
-- **Bring Your Own API Key (BYOK):** Paste your own [Google AI Studio](https://aistudio.google.com/app/apikey) or [Groq Console](https://console.groq.com/keys) key in Settings — no keys are hardcoded in the repository or build config.
-- **Hardware-Backed Key Storage:** API keys are stored in `EncryptedSharedPreferences` backed by Android Keystore (`MasterKey.KeyScheme.AES256_GCM`). If Keystore initialization fails, Cadence fails closed and refuses to persist keys in plaintext.
-- **RAM Scrubbing:** Raw 16 kHz PCM/WAV audio buffers are overwritten with zeros (`Arrays.fill(..., 0)`) immediately after dispatch.
-- **Direct TLS Only:** `allowBackup="false"`, `usesCleartextTraffic="false"`, system trust anchors only, and direct HTTPS calls to `generativelanguage.googleapis.com` and `api.groq.com`. No analytics, ads, crash SDKs, or proxy servers.
-- **Stateless Gemini Calls:** Interactions API requests set `"store": false` so dictation turns are not stored server-side for replay.
-
----
-
-## Footprint & Build Status
-
-- **APK Size:** The release APK is ~**18.6 MB** (or ~11 MB arm64-only R8) because it includes Vosk's native `.so` libraries for offline recognition. The offline English Vosk model (~40 MB download / ~68 MB unpacked) is downloaded on demand from Settings and is not bundled in the APK.
-- **Signing:** Release builds currently use the Android debug keystore (for local builds and sideloading; not configured for Play Store upload).
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Android 8.0+ (API 26+)
-- JDK 17
-- Android SDK (API 34) configured in `local.properties` (`sdk.dir=...`)
-- Optional: a [Google AI Studio API key](https://aistudio.google.com/app/apikey) and/or [Groq API key](https://console.groq.com/keys) (not needed if using On-Device Offline mode)
-
-### Build & Test
+Requirements: JDK 17, Android SDK 34.
 
 ```bash
-# macOS / Linux
-./gradlew assembleDebug
-./gradlew testDebugUnitTest
-
-# Windows (PowerShell)
-.\gradlew.bat assembleDebug
-.\gradlew.bat testDebugUnitTest
+./gradlew testDebugUnitTest      # unit tests
+./gradlew assembleDebug          # debug APK -> app/build/outputs/apk/debug/
 ```
 
-Install the debug build to a connected device or emulator:
+Signed release: create `keystore.properties` in the repo root (never commit it):
 
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+```properties
+storeFile=../cadence-release.jks
+storePassword=...
+keyAlias=cadence
+keyPassword=...
 ```
 
-### Setup on Android
+then `./gradlew assembleRelease`.
 
-1. Open **Cadence** from your launcher.
-2. Complete **Getting started**: enable **Cadence Voice Keyboard**, select it as an input method, and grant **Microphone Access**.
-3. Choose a speech engine (**Google Gemini**, **Groq Cloud**, or **On-Device Speech**):
-   - For Gemini or Groq, tap the gear icon and paste your own API key.
-   - For On-Device Speech, tap the gear icon to download the offline English model.
-4. Pick a mode (**Smart**, **Verbatim**, or **Translate**) and try the built-in **Dictation test** pad.
+## Project docs
 
-### Using the Keyboard
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the app is built
+- [docs/DESIGN.md](docs/DESIGN.md) — design system and motion ([live motion reference](docs/motion-lab.html))
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [SECURITY.md](SECURITY.md) — security
+- [docs/AUDIT.md](docs/AUDIT.md) — latest audit and what was fixed
+- [AGENTS.md](AGENTS.md) — rules for AI coding agents working on this repo
 
-1. Focus any text field in any app and switch to **Cadence Voice Keyboard**.
-2. Tap the center **Mic** button and speak.
-3. Tap **Stop** to transcribe and insert text directly into the field.
-4. Use the bottom-left keyboard button to return to your previous keyboard (or long-press to open the system keyboard picker).
+## License
 
----
-
-## Architecture & Docs
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) — IME layers, data flow, and window constraints
-- [DESIGN.md](DESIGN.md) — Design tokens, Material 3 roles, and component specs
-- [THREAT_MODEL.md](THREAT_MODEL.md) — Assets, trust boundaries, and security controls
-- [docs/TESTING.md](docs/TESTING.md) — Test commands and on-device QA checklist
-
----
-
-## Credits & License
-
-Built with **Google Antigravity** and AI coding agents.
-
-Released under the [MIT License](LICENSE).
+[MIT](LICENSE). Offline speech by [Vosk](https://alphacephei.com/vosk/) (Apache-2.0).
