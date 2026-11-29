@@ -14,7 +14,6 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -83,7 +82,8 @@ class GeminiInputMethodService : InputMethodService(),
 
     // UI Reactive State
     private var visualizerState by mutableStateOf(VisualizerState.IDLE)
-    private var micAmplitude by mutableFloatStateOf(0f)
+    // Live voice features for the motion (numbers only). Read by the UI frame loop, never via recomposition.
+    private val voiceSignal = app.cadence.voice.audio.VoiceSignal()
     private var statusMessage by mutableStateOf("")
     private var activeMode by mutableStateOf(TranscriptionMode.SMART)
     private var activeModelName by mutableStateOf(PreferencesManager.DEFAULT_MODEL)
@@ -101,10 +101,7 @@ class GeminiInputMethodService : InputMethodService(),
     private val audioRecorder by lazy {
         AudioRecorderManager(
             context = this,
-            onAmplitudeChanged = { amp ->
-                // Compose snapshot state is safe to write from the audio thread.
-                micAmplitude = amp
-            },
+            signal = voiceSignal,
             onError = { err ->
                 serviceScope.launch {
                     audioRecorder.cancelRecording()
@@ -260,7 +257,7 @@ class GeminiInputMethodService : InputMethodService(),
                             engine = engineOf(activeModelName),
                             targetLanguage = prefs.targetLanguage,
                             visualizerState = visualizerState,
-                            amplitude = micAmplitude,
+                            voice = voiceSignal,
                             statusText = statusMessage,
                             isSecureField = isPasswordField,
                             listeningStartedAt = listeningStartedAt,

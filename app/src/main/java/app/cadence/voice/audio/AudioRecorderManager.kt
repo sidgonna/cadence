@@ -27,7 +27,8 @@ import kotlin.math.sqrt
  */
 class AudioRecorderManager(
     private val context: android.content.Context,
-    private val onAmplitudeChanged: (Float) -> Unit,
+    /** Live loudness and pitch bands for the motion. Numbers only, no audio. */
+    private val signal: VoiceSignal,
     private val onError: (String) -> Unit,
     private val onMaxDuration: () -> Unit = {}
 ) {
@@ -47,6 +48,7 @@ class AudioRecorderManager(
     private var recordingJob: Job? = null
     private val recordingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val spectrum = VoiceSpectrum()
 
     // Grows in 1 MB steps up to MAX_BYTES. Old arrays are zeroed before being dropped.
     private var pcm = ByteArray(0)
@@ -128,7 +130,7 @@ class AudioRecorderManager(
         isRecording = true
 
         recordingJob = recordingScope.launch {
-            val buffer = ShortArray(1024)
+            val buffer = ShortArray(VoiceSpectrum.N)
             var consecutiveErrors = 0
             try {
                 while (isActive && isRecording) {
@@ -139,7 +141,7 @@ class AudioRecorderManager(
                         for (i in 0 until readCount) sum += buffer[i] * buffer[i]
                         val rms = sqrt(sum / readCount)
                         if (rms > peakRms) peakRms = rms
-                        onAmplitudeChanged((rms / 6500.0).toFloat().coerceIn(0f, 1f))
+                        spectrum.analyze(buffer, readCount, signal)
 
                         val full = synchronized(lock) { append(buffer, readCount) }
                         if (full) {
@@ -197,7 +199,7 @@ class AudioRecorderManager(
             record?.release()
         } catch (_: Exception) {
         }
-        onAmplitudeChanged(0f)
+        signal.reset()
     }
 
     /** Returns true when the take reached MAX_BYTES. Must hold [lock]. */

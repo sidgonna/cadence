@@ -1,6 +1,7 @@
 package app.cadence.voice.ui.keyboard
 
 import androidx.compose.runtime.Immutable
+import app.cadence.voice.audio.VoiceSignal
 import app.cadence.voice.data.TranscriptionMode
 
 enum class VisualizerState { IDLE, LISTENING, THINKING, COMMITTING, ERROR }
@@ -23,7 +24,8 @@ data class KeyboardUiState(
     val engine: Engine,
     val targetLanguage: String,
     val visualizerState: VisualizerState,
-    val amplitude: Float,
+    /** Live voice features. A stable reference; the motion reads it every frame in the draw phase. */
+    val voice: VoiceSignal,
     val statusText: String,
     val isSecureField: Boolean,
     /** Wall-clock start of the current take, 0 when not listening. */

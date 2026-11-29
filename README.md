@@ -56,7 +56,7 @@ then `./gradlew assembleRelease`.
 ## Project docs
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the app is built
-- [docs/DESIGN.md](docs/DESIGN.md) — design system and motion
+- [docs/DESIGN.md](docs/DESIGN.md) — design system and motion ([live motion reference](docs/motion-lab.html))
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [SECURITY.md](SECURITY.md) — security
 - [docs/AUDIT.md](docs/AUDIT.md) — latest audit and what was fixed
 - [AGENTS.md](AGENTS.md) — rules for AI coding agents working on this repo

@@ -1,0 +1,308 @@
+<title>Cadence Motion Lab</title>
+<style>
+:root{
+  --bg:#F6F5FA;--surface:#FFFFFF;--surface2:#EEEDF4;--text:#17161D;--muted:#5F5D6B;--line:#DCDAE6;
+  --board:#ECEAF3;--key:#DEDBE8;--keyText:#2A2833;--accent:#4A3FD1;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0E0E13;--surface:#17171E;--surface2:#1E1E27;--text:#EDECF3;--muted:#A3A1B2;--line:#2B2A36;
+  --board:#14141B;--key:#24242E;--keyText:#E4E2EE;--accent:#B9A6FF;
+}}
+:root[data-theme="dark"]{
+  --bg:#0E0E13;--surface:#17171E;--surface2:#1E1E27;--text:#EDECF3;--muted:#A3A1B2;--line:#2B2A36;
+  --board:#14141B;--key:#24242E;--keyText:#E4E2EE;--accent:#B9A6FF;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 16px 64px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}
+.lede{color:var(--muted);margin:0 0 20px;max-width:760px}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0 0 20px;position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 0}
+.talk{appearance:none;border:0;border-radius:999px;min-height:52px;padding:0 26px;font:600 16px system-ui,sans-serif;cursor:pointer;
+  background:var(--text);color:var(--bg)}
+.talk[aria-pressed="true"]{background:var(--accent);color:#fff}
+.toggle{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px;min-height:48px;cursor:pointer}
+.toggle input{width:20px;height:20px;accent-color:var(--accent)}
+.status{font-size:14px;color:var(--muted);min-height:20px}
+.grid{display:grid;grid-template-columns:minmax(0,640px);gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:16px}
+.card h2{font-size:18px;margin:0 0 2px}
+.card p{margin:0 0 12px;color:var(--muted);font-size:14px}
+canvas{display:block;width:100%;height:230px;border-radius:18px;cursor:pointer;touch-action:manipulation}
+.notes{margin-top:28px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+.notes div{background:var(--surface2);border-radius:18px;padding:16px;font-size:14px;color:var(--muted)}
+.notes b{color:var(--text);display:block;margin-bottom:4px;font-size:15px}
+footer{margin-top:28px;font-size:13px;color:var(--muted)}
+footer a{color:var(--accent)}
+</style>
+
+<main>
+  <h1>Cadence motion lab</h1>
+  <p class="lede">Every movement here comes from your voice. When you stop talking, the boards go still. Tap <b>Start talking</b> (or any voice pill), speak, then tap again to see the words land. This is the reference for the motion in <code>ui/keyboard/DuskMotion.kt</code>.</p>
+
+  <div class="controls">
+    <button class="talk" id="talk" type="button" aria-pressed="false">Start talking</button>
+    <label class="toggle"><input type="checkbox" id="sim"> Simulated voice (if the mic is blocked)</label>
+    <span class="status" id="status" role="status" aria-live="polite">Mic is off.</span>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="notes">
+    <div><b>Shape follows your voice</b>The pill stretches wider the louder you speak, with spring physics, so it overshoots a little and settles the way a real object would.</div>
+    <div><b>Fill is your spectrum</b>The wave edge inside the pill comes from 9 live pitch bands: low tones in the middle, high tones at the ends. The gradient only flows while sound is coming in.</div>
+    <div><b>Writing replays your take</b>The comet that crosses the pill while text is written pulses with your own recorded loudness, sped up, so it's never a canned loop.</div>
+    <div><b>Words land in a cursor</b>The pill collapses into a text cursor as the words appear (the logo's story: the C closing into a cursor), then springs back to rest.</div>
+  </div>
+
+  <footer>Sources: <a href="https://design.google/library/gemini-ai-visual-design" target="_blank" rel="noopener">Google: Gemini AI visual design</a> · <a href="https://m3.material.io/styles/motion/overview" target="_blank" rel="noopener">Material 3 motion</a> · current design in <a href="https://github.com/sidgonna/cadence/pull/1" target="_blank" rel="noopener">PR #1</a>. Nothing you say leaves this page; audio is analysed live and never recorded or sent.</footer>
+</main>
+
+<script>
+(() => {
+'use strict';
+const PALETTES = [
+  { id:'dusk',  name:'Dusk', why:'Indigo to violet to lilac. Neutral at rest; colour only while Cadence is listening, writing or landing text.', stops:['#3B45C4','#7C5CFA','#C9B6FF'] },
+];
+const SAMPLE = "Sure, let's review the design on Monday";
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- audio features (shared) ----------
+const NB = 9;
+const F = { level:0, bands:new Float32Array(NB), centroid:0.5, flow:0 };
+let ctx=null, analyser=null, stream=null, freq=null, td=null, simOn=false, simT=0;
+let mode='idle';           // idle | listening | writing | commit
+let modeT=0;               // seconds in mode
+let take=[];               // recorded level envelope of this take
+let words=[];              // committed sample words
+const statusEl=document.getElementById('status'), talkBtn=document.getElementById('talk'), simBox=document.getElementById('sim');
+
+function setStatus(s){ statusEl.textContent=s; }
+
+async function startMic(){
+  if (simOn) return true;
+  try{
+    if(!stream){
+      stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      ctx = new (window.AudioContext||window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=0.55;
+      src.connect(analyser);
+      freq=new Float32Array(analyser.frequencyBinCount); td=new Float32Array(analyser.fftSize);
+    }
+    if(ctx.state==='suspended') await ctx.resume();
+    return true;
+  }catch(e){
+    simOn=true; simBox.checked=true;
+    setStatus('Mic is blocked in this view, so a simulated voice is driving the motion. Open the file version to use your mic.');
+    return true;
+  }
+}
+function stopMic(){
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+  if(ctx){ ctx.close(); ctx=null; analyser=null; }
+}
+
+const bandEdges=[]; { const lo=Math.log(90), hi=Math.log(5000); for(let i=0;i<=NB;i++) bandEdges.push(Math.exp(lo+(hi-lo)*i/NB)); }
+function readAudio(dt){
+  let lv=0, bands=new Array(NB).fill(0), cen=0.5;
+  const live = mode==='listening';
+  if(live && simOn){
+    simT+=dt;
+    // syllables ~4.5/s with phrase pauses
+    const phrase = (Math.sin(simT*0.7)+Math.sin(simT*0.31+1))>-0.6 ? 1:0;
+    const syl = Math.pow(Math.max(0,Math.sin(simT*Math.PI*4.5)),1.6);
+    const amp = 0.55+0.45*Math.sin(simT*1.9+Math.sin(simT*0.8)*2);
+    lv = phrase*syl*amp;
+    const f1 = 0.25+0.2*Math.sin(simT*3.1), f2=0.6+0.2*Math.sin(simT*2.3+1);
+    for(let i=0;i<NB;i++){ const x=i/(NB-1); bands[i]=lv*(Math.exp(-((x-f1)**2)/0.02)+0.6*Math.exp(-((x-f2)**2)/0.03)+0.15); }
+    cen = 0.45+0.25*Math.sin(simT*0.9);
+  } else if(live && analyser){
+    analyser.getFloatTimeDomainData(td);
+    let s=0; for(let i=0;i<td.length;i++) s+=td[i]*td[i];
+    const rms=Math.sqrt(s/td.length); lv=Math.min(1,Math.max(0,(20*Math.log10(rms+1e-9)+58)/40));
+    analyser.getFloatFrequencyData(freq);
+    const binHz = ctx.sampleRate/analyser.fftSize; let wsum=0, tot=0;
+    for(let b=0;b<NB;b++){
+      const a=Math.floor(bandEdges[b]/binHz), z=Math.max(a+1,Math.floor(bandEdges[b+1]/binHz)); let m=0;
+      for(let k=a;k<z;k++) m=Math.max(m,freq[k]);
+      const v=Math.min(1,Math.max(0,(m+95)/60)); bands[b]=v*Math.min(1,lv*2.2); wsum+=v*b; tot+=v;
+    }
+    cen = tot>0 ? wsum/tot/(NB-1) : 0.5;
+  }
+  // attack fast, release slow
+  const att=1-Math.exp(-dt/0.05), rel=1-Math.exp(-dt/0.25);
+  F.level += (lv-F.level)*(lv>F.level?att:rel);
+  for(let i=0;i<NB;i++){ const t=Math.min(1,bands[i]); F.bands[i]+=(t-F.bands[i])*(t>F.bands[i]?att:rel); }
+  F.centroid += (cen-F.centroid)*(1-Math.exp(-dt/0.3));
+  F.flow += F.level*dt*0.9;          // flow advances only with sound
+  if(live) take.push(F.level);
+}
+
+// ---------- springs ----------
+function spring(x){ return {x,v:0}; }
+function step(s,target,dt,k=190,z=0.62){ const c=2*Math.sqrt(k)*z; const a=(target-s.x)*k - s.v*c; s.v+=a*dt; s.x+=s.v*dt; return s.x; }
+
+// ---------- boards ----------
+const grid=document.getElementById('grid');
+const boards = PALETTES.map(p=>{
+  const card=document.createElement('section'); card.className='card';
+  const h=document.createElement('h2'); h.textContent=p.name;
+  const d=document.createElement('p'); d.textContent=p.why;
+  const c=document.createElement('canvas'); c.setAttribute('role','button'); c.setAttribute('tabindex','0');
+  c.setAttribute('aria-label',p.name+' board. Tap to start or stop talking.');
+  card.append(h,d,c); grid.append(card);
+  c.addEventListener('click',toggle);
+  c.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggle(); }});
+  return {p,c,w:spring(1),h:spring(1),glow:spring(0)};
+});
+
+function css(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function hexToRgb(h){ h=h.replace('#',''); return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]; }
+function stopsFor(p){
+  if(p.stops) return p.stops;
+  // voice-tinted: hue from pitch centroid, saturation from level
+  const hue = 235 - (F.centroid-0.5)*190;   // low = blue/indigo, high = warm
+  const sat = 25 + 65*Math.min(1,F.level*1.6);
+  return [`hsl(${hue-25},${sat}%,38%)`,`hsl(${hue},${sat}%,58%)`,`hsl(${hue+25},${Math.max(20,sat-10)}%,80%)`];
+}
+function rrect(g,x,y,w,h,r){ r=Math.min(r,w/2,h/2); g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+
+function drawBoard(b,dt){
+  const c=b.c, dpr=Math.min(2,devicePixelRatio||1), W=c.clientWidth, H=c.clientHeight;
+  if(c.width!==Math.round(W*dpr)||c.height!==Math.round(H*dpr)){ c.width=Math.round(W*dpr); c.height=Math.round(H*dpr); }
+  const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const st=stopsFor(b.p), text=css('--text'), muted=css('--muted');
+
+  // host app message field
+  g.fillStyle=css('--surface2'); rrect(g,10,10,W-20,74,16); g.fill();
+  g.font='600 15px system-ui,sans-serif'; g.fillStyle=text; g.fillText('Riya:',24,38);
+  g.font='15px system-ui,sans-serif'; g.fillStyle=muted; g.fillText('are we still on for Monday?',70,38);
+  // committed words with gradient reveal
+  let x=24; const revealT = mode==='commit'?modeT:9;
+  g.font='15px system-ui,sans-serif';
+  words.forEach((wd,i)=>{
+    const t=Math.max(0,Math.min(1,(revealT-i*0.07)/0.35));
+    if(t<=0) return;
+    g.globalAlpha=t;
+    g.fillStyle = t<1 ? st[1] : text;
+    g.fillText(wd, x, 66 + (1-t)*6);
+    x+=g.measureText(wd+' ').width;
+  });
+  g.globalAlpha=1;
+  // cursor
+  if(mode!=='listening'){ g.fillStyle=st[1]; g.fillRect(x,52,2,18); }
+
+  // board
+  const by=96, bh=H-by-6;
+  g.fillStyle=css('--board'); rrect(g,6,by,W-12,bh,22); g.fill();
+  // bottom edge glow driven by level
+  const gl=step(b.glow, mode==='listening'?F.level:0, dt, 120, 0.9);
+  if(gl>0.01){
+    g.save(); rrect(g,6,by,W-12,bh,22); g.clip();
+    const grd=g.createLinearGradient(0,by+bh,0,by+bh-bh*(0.35+0.6*gl));
+    grd.addColorStop(0,withAlpha(st[1],0.55*gl)); grd.addColorStop(1,withAlpha(st[1],0));
+    g.fillStyle=grd; g.fillRect(6,by,W-12,bh); g.restore();
+  }
+  // chip
+  g.fillStyle=css('--key'); rrect(g,18,by+12,128,34,17); g.fill();
+  g.fillStyle=css('--keyText'); g.font='14px system-ui,sans-serif'; g.fillText('Smart · Groq ▾',30,by+34);
+  g.fillStyle=muted; g.textAlign='right';
+  g.fillText(mode==='listening'?'Listening':mode==='writing'?'Writing':'', W-22, by+34); g.textAlign='left';
+
+  // keys row
+  const cy=by+bh-46, cx=W/2;
+  const keys=[[cx-176,'↶'],[cx-122,'↷'],[cx+122,'⌫'],[cx+176,'↵']];
+  g.font='20px system-ui,sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+  keys.forEach(([kx,l])=>{ if(kx<30||kx>W-30) return; g.fillStyle=css('--key'); g.beginPath(); g.arc(kx,cy,22,0,7); g.fill(); g.fillStyle=css('--keyText'); g.fillText(l,kx,cy+1); });
+  g.textAlign='left'; g.textBaseline='alphabetic';
+
+  // pill geometry (springs)
+  let tw=72, th=56;
+  if(mode==='listening'){ tw = 88 + 110*F.level; th = 56 + 6*F.level; }
+  if(mode==='writing'){ tw = 120; th=56; }
+  if(mode==='commit'){ const ph=Math.min(1,modeT/0.5); tw = ph<0.6 ? 6 : 72; th = ph<0.6 ? 34 : 56; }
+  const maxW = Math.min(200, (cx-122-22)*2-12);
+  tw=Math.min(tw,maxW);
+  const pw=reduceMotion?tw:Math.max(4,step(b.w,tw,dt)), ph=reduceMotion?th:Math.max(4,step(b.h,th,dt));
+  const px=cx-pw/2, py=cy-ph/2;
+
+  g.save(); rrect(g,px,py,pw,ph,ph/2); g.clip();
+  g.fillStyle=css('--key'); g.fillRect(px,py,pw,ph);
+  if(mode==='listening'){
+    // flowing gradient, offset moves only with sound
+    const off=(F.flow*1.3)%1;
+    const lg=g.createLinearGradient(px-pw*off,0,px+pw*2-pw*off,0);
+    lg.addColorStop(0,st[0]); lg.addColorStop(0.25,st[1]); lg.addColorStop(0.5,st[2]); lg.addColorStop(0.75,st[1]); lg.addColorStop(1,st[0]);
+    g.globalAlpha=0.35+0.65*Math.min(1,F.level*1.5); g.fillStyle=lg; g.fillRect(px,py,pw,ph); g.globalAlpha=1;
+    // spectrum wave: low bands in the middle, highs at the edges
+    g.beginPath(); g.moveTo(px,py+ph);
+    const N=40;
+    for(let i=0;i<=N;i++){
+      const u=i/N, d=Math.abs(u-0.5)*2, fi=d*(NB-1), i0=Math.floor(fi), i1=Math.min(NB-1,i0+1), fr=fi-i0;
+      const a=F.bands[i0]*(1-fr)+F.bands[i1]*fr;
+      g.lineTo(px+u*pw, py+ph - ph*(0.1+0.88*Math.pow(a,0.8)));
+    }
+    g.lineTo(px+pw,py+ph); g.closePath();
+    const wg=g.createLinearGradient(0,py,0,py+ph); wg.addColorStop(0,withAlpha(st[2],0.95)); wg.addColorStop(1,withAlpha(st[0],0.9));
+    g.fillStyle=wg; g.fill();
+    // stop glyph
+    g.fillStyle='#fff'; g.beginPath(); g.arc(cx,cy,13,0,7); g.fill(); g.fillStyle=st[0]; rrect(g,cx-5,cy-5,10,10,2); g.fill();
+  } else if(mode==='writing'){
+    // comet replays the take envelope, sped up
+    const dur=1.1, t=Math.min(1,modeT/dur);
+    const env = take.length? take[Math.min(take.length-1,Math.floor(t*take.length))] : 0.5;
+    const head=px-20+(pw+40)*easeOut(t);
+    const cg=g.createLinearGradient(head-pw*0.9,0,head,0);
+    cg.addColorStop(0,withAlpha(st[0],0)); cg.addColorStop(0.7,withAlpha(st[1],0.5+0.4*env)); cg.addColorStop(1,st[2]);
+    g.fillStyle=cg; g.fillRect(px,py,head-px,ph);
+    g.fillStyle=withAlpha('#ffffff',0.5+0.5*env); g.fillRect(head-2,py,2,ph);
+  } else if(mode==='commit'){
+    g.fillStyle=st[1]; g.fillRect(px,py,pw,ph);
+  } else {
+    drawMic(g,cx,cy,css('--keyText'));
+  }
+  g.restore();
+  // rim
+  g.lineWidth=2; g.strokeStyle = mode==='idle' ? withAlpha(st[1],0.85) : withAlpha(st[2],0.6);
+  rrect(g,px+1,py+1,pw-2,ph-2,(ph-2)/2); g.stroke();
+}
+function drawMic(g,cx,cy,col){ g.strokeStyle=col; g.fillStyle=col; g.lineWidth=2.2; g.lineCap='round';
+  rrect(g,cx-5,cy-13,10,17,5); g.fill(); g.beginPath(); g.arc(cx,cy-2,9,0.1*Math.PI,0.9*Math.PI); g.stroke();
+  g.beginPath(); g.moveTo(cx,cy+7); g.lineTo(cx,cy+12); g.stroke(); }
+function easeOut(t){ return 1-Math.pow(1-t,3); }
+function withAlpha(c,a){
+  if(c.startsWith('#')){ const [r,gg,b]=hexToRgb(c); return `rgba(${r},${gg},${b},${a})`; }
+  if(c.startsWith('hsl(')) return c.replace('hsl(','hsla(').replace(')',`,${a})`);
+  return c;
+}
+
+// ---------- state machine ----------
+async function toggle(){
+  if(mode==='idle'){
+    await startMic();
+    take=[]; words=[]; mode='listening'; modeT=0;
+    talkBtn.textContent='Stop and write'; talkBtn.setAttribute('aria-pressed','true');
+    if(!simOn) setStatus('Listening. Speak and watch the boards follow you.');
+    else if(!statusEl.textContent.startsWith('Mic is blocked')) setStatus('Simulated voice is driving the motion.');
+  } else if(mode==='listening'){
+    mode='writing'; modeT=0; stopMic();
+    talkBtn.textContent='Start talking'; talkBtn.setAttribute('aria-pressed','false');
+    setStatus('Writing your words.');
+  }
+}
+talkBtn.addEventListener('click',toggle);
+simBox.addEventListener('change',()=>{ simOn=simBox.checked; if(simOn) stopMic(); setStatus(simOn?'Simulated voice on. Tap Start talking.':'Mic is off.'); });
+
+let last=performance.now(), still=0;
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now; modeT+=dt;
+  readAudio(dt);
+  if(mode==='writing' && modeT>1.15){ mode='commit'; modeT=0; words=SAMPLE.split(' '); setStatus('Done. The words landed in the cursor.'); }
+  if(mode==='commit' && modeT>1.6){ mode='idle'; modeT=0; setStatus('Mic is off.'); }
+  boards.forEach(b=>drawBoard(b,dt));
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>

@@ -101,10 +101,7 @@ fun VoiceKeyboardScreen(
     val haptic: (Int) -> Unit = { constant -> if (state.hapticsEnabled) view.performHapticFeedback(constant) }
 
     val reduceMotion = rememberReduceMotion()
-    val level = rememberSmoothedLevel(state.amplitude)
-    val phase = rememberDuskPhase(state.visualizerState, { level.value }, reduceMotion)
-    val bloom = rememberCommitBloom(state.visualizerState)
-    val currentState by rememberUpdatedState(state.visualizerState)
+    val motion = rememberVoiceMotion(state.visualizerState, state.voice, reduceMotion)
 
     var showOptions by remember { mutableStateOf(false) }
     val listening = state.visualizerState == VisualizerState.LISTENING
@@ -114,7 +111,7 @@ fun VoiceKeyboardScreen(
             .fillMaxWidth()
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
             .background(colors.surfaceContainerLowest)
-            .duskEdgeGlow({ currentState }, { level.value }, { bloom.value }, colors.gradient)
+            .duskEdgeGlow(motion, colors.gradient)
             .navigationBarsPadding()
             .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)
     ) {
@@ -181,9 +178,7 @@ fun VoiceKeyboardScreen(
 
                 VoicePill(
                     state = state,
-                    phase = { phase.floatValue },
-                    level = { level.value },
-                    bloom = { bloom.value },
+                    motion = motion,
                     reduceMotion = reduceMotion,
                     onClick = {
                         haptic(HapticFeedbackConstants.CONFIRM)
@@ -311,9 +306,7 @@ private fun StatusText(state: KeyboardUiState, modifier: Modifier) {
 @Composable
 private fun RowScope.VoicePill(
     state: KeyboardUiState,
-    phase: () -> Float,
-    level: () -> Float,
-    bloom: () -> Float,
+    motion: VoiceMotion,
     reduceMotion: Boolean,
     onClick: () -> Unit
 ) {
@@ -344,9 +337,7 @@ private fun RowScope.VoicePill(
             .clip(CircleShape)
             .duskPill(
                 state = { currentVs },
-                phase = phase,
-                level = level,
-                bloom = bloom,
+                motion = motion,
                 gradient = colors.gradient,
                 restFill = colors.surfaceContainerHigh,
                 errorColor = colors.error,
@@ -389,7 +380,11 @@ private fun RowScope.VoicePill(
                     tint = colors.textPrimary,
                     modifier = Modifier
                         .size(24.dp)
-                        .alpha(if (vs == VisualizerState.THINKING) 0.45f else 1f)
+                        .graphicsLayer {
+                            // Hidden while the pill is a text cursor; read per frame in the layer phase only.
+                            motion.frame.intValue
+                            alpha = motion.iconAlpha * (if (vs == VisualizerState.THINKING) 0.45f else 1f)
+                        }
                 )
             }
         }

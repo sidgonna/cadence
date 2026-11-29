@@ -71,7 +71,7 @@ app/
     ui/keyboard/ VoiceKeyboardScreen, DuskMotion, KeyboardModels
     ui/settings/ MainActivity
     ui/theme/    Color, Theme, Type
-    audio/       AudioRecorderManager
+    audio/       AudioRecorderManager (owned PCM buffer), VoiceSpectrum (live loudness + pitch bands for the motion)
     api/         CadenceHttp (shared OkHttp), GeminiApiClient, GroqApiClient, FormatterGuard
     engine/      OnDeviceSttManager, SafeUnzip, OnDeviceFormatGate, VoskTranscript
     data/        PreferencesManager, TranscriptionMode
