@@ -21,6 +21,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -61,6 +62,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +85,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -109,6 +114,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
@@ -224,6 +230,7 @@ fun SettingsScreen(
     var isSetupDetailsExpanded by remember { mutableStateOf(false) }
     var activeConfigDialog by remember { mutableStateOf(ProviderConfigType.NONE) }
     var showSecurityDialog by remember { mutableStateOf(false) }
+    var showThemeMenu by remember { mutableStateOf(false) }
     var testText by remember { mutableStateOf("") }
 
     var isModelInstalled by remember { mutableStateOf(onDeviceSttManager.isModelInstalled()) }
@@ -277,10 +284,24 @@ fun SettingsScreen(
 
     val allSetupComplete = isKeyboardEnabled && isKeyboardSelected && hasMicPermission
 
+    // Blur the page behind any sheet so attention stays on the keys being set up.
+    // RenderEffect blur works on Android 12+; older phones keep the plain dim.
+    val sheetOpen = showSecurityDialog || activeConfigDialog != ProviderConfigType.NONE
+    val backdropBlur by animateDpAsState(
+        targetValue = if (sheetOpen) 20.dp else 0.dp,
+        animationSpec = tween(if (reduceMotion) 0 else 220),
+        label = "BackdropBlur"
+    )
+    val versionName = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+            .getOrNull().orEmpty()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.surfaceBackground),
+            .background(colors.surfaceBackground)
+            .then(if (backdropBlur > 0.dp) Modifier.blur(backdropBlur) else Modifier),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -322,12 +343,31 @@ fun SettingsScreen(
                     )
                 }
 
-                DuskIconKey(
-                    iconRes = CadenceIcons.Lock,
-                    contentDescription = "Security and privacy",
-                    reduceMotion = reduceMotion,
-                    onClick = { showSecurityDialog = true }
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box {
+                        DuskIconKey(
+                            iconRes = R.drawable.ic_contrast,
+                            contentDescription = "Theme: ${ThemeOption.fromPref(themeMode).label}",
+                            reduceMotion = reduceMotion,
+                            onClick = { showThemeMenu = true }
+                        )
+                        ThemeMenu(
+                            expanded = showThemeMenu,
+                            selected = ThemeOption.fromPref(themeMode),
+                            onSelect = { option ->
+                                onSelectThemeMode(option.prefValue)
+                                showThemeMenu = false
+                            },
+                            onDismiss = { showThemeMenu = false }
+                        )
+                    }
+                    DuskIconKey(
+                        iconRes = CadenceIcons.Lock,
+                        contentDescription = "Security and privacy",
+                        reduceMotion = reduceMotion,
+                        onClick = { showSecurityDialog = true }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(22.dp))
@@ -636,21 +676,6 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(22.dp))
 
             // =====================================================================
-            // 5. THEME: System / Light / Dark Dusk Segmented Pill
-            // =====================================================================
-            SectionLabel("Theme")
-
-            DuskSegmentedRow(
-                options = ThemeOption.entries,
-                selected = ThemeOption.fromPref(themeMode),
-                label = { it.label },
-                groupLabel = "Theme",
-                onSelect = { option -> onSelectThemeMode(option.prefValue) }
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // =====================================================================
             // 6. DICTATION TEST PAD: Single Surface, Dusk Rim When Ready/Focused
             // =====================================================================
             SectionLabel("Dictation test")
@@ -665,43 +690,25 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             // =====================================================================
-            // 7. FOOTER: Privacy Policy Link (48dp Target)
+            // 6. APP INFO: version on the left, privacy policy on the right
             // =====================================================================
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sidgonna/cadence/blob/main/PRIVACY.md"))
-                                )
-                            }
-                        )
-                        .semantics {
-                            contentDescription = "Privacy policy, opens in browser"
-                        }
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Privacy policy",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.accent
-                    )
-                    Icon(
-                        painter = painterResource(R.drawable.ic_open_in_new),
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
+                Text(
+                    text = if (versionName.isNotEmpty()) "Cadence $versionName" else "Cadence",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
+                    color = colors.textMuted
+                )
+                ExternalKeyLink(
+                    label = "Privacy policy",
+                    url = "https://github.com/sidgonna/cadence/blob/main/PRIVACY.md",
+                    fill = false
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -1083,7 +1090,8 @@ fun EnableDialogBlur() {
             parent = parent.parent
         }
         if (dialogWindow != null) {
-            dialogWindow.setDimAmount(0.40f)
+            // The page behind is blurred in Compose, so a light dim is enough.
+            dialogWindow.setDimAmount(0.28f)
             dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
         }
@@ -1258,78 +1266,122 @@ private fun isKeyboardCurrentlySelected(context: Context): Boolean {
 }
 
 // =============================================================================
-// DIALOGS: Masked Keys + FLAG_SECURE + 48dp Targets + Zero Nested Cards
+// THEME MENU: System / Light / Dark from the header (Settings window only; the
+// IME never opens popups)
 // =============================================================================
 
 @Composable
-private fun SecurityDialog(onDismiss: () -> Unit) {
+private fun ThemeMenu(
+    expanded: Boolean,
+    selected: ThemeOption,
+    onSelect: (ThemeOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalCadenceColors.current
+    MaterialTheme(shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(20.dp))) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            offset = DpOffset(0.dp, 8.dp),
+            modifier = Modifier
+                .widthIn(min = 168.dp)
+                .background(colors.surfaceContainerHigh)
+        ) {
+            ThemeOption.entries.forEach { option ->
+                val isSelected = option == selected
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = colors.textPrimary
+                        )
+                    },
+                    trailingIcon = {
+                        if (isSelected) {
+                            Icon(
+                                painter = painterResource(CadenceIcons.Check),
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    onClick = { onSelect(option) },
+                    contentPadding = MenuDefaults.DropdownMenuItemContentPadding,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            role = Role.RadioButton
+                            this.selected = isSelected
+                            contentDescription = "Theme: ${option.label}"
+                        }
+                )
+            }
+        }
+    }
+}
+
+// =============================================================================
+// SHEETS: one shell for every dialog. Icon + title, one short line, content,
+// actions. Everything starts on the same left edge. Masked keys + FLAG_SECURE.
+// =============================================================================
+
+@Composable
+private fun CadenceSheet(
+    iconRes: Int,
+    title: String,
+    onDismiss: () -> Unit,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    confirmEnabled: Boolean = true,
+    dismissible: Boolean = true,
+    showCancel: Boolean = false,
+    content: @Composable () -> Unit
+) {
     val colors = LocalCadenceColors.current
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (dismissible) onDismiss() },
         modifier = Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(28.dp)),
         title = {
             EnableDialogBlur()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) { heading() }
             ) {
                 Icon(
-                    painter = painterResource(CadenceIcons.Lock),
+                    painter = painterResource(iconRes),
                     contentDescription = null,
                     tint = colors.accent,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(24.dp)
                 )
-                Column {
-                    Text(
-                        text = "Cadence security",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Keys and voice stay protected",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary
+                )
             }
         },
         text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "API keys stay in Android Keystore (AES-256-GCM).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "Mic audio is wiped from RAM right after transcription.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "Password and PIN fields always stay on this phone.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "No analytics or middlemen—direct TLS to your chosen engine.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textPrimary
-                )
-            }
+            Column(modifier = Modifier.fillMaxWidth()) { content() }
         },
+        dismissButton = if (showCancel) {
+            {
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Cancel", style = MaterialTheme.typography.titleMedium, color = colors.textSecondary)
+                }
+            }
+        } else null,
         confirmButton = {
             TextButton(
-                onClick = onDismiss,
+                onClick = onConfirm,
+                enabled = confirmEnabled,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(
-                    text = "Got it",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.accent
-                )
+                Text(confirmLabel, style = MaterialTheme.typography.titleMedium, color = colors.accent)
             }
         },
         containerColor = colors.surfaceContainerLow,
@@ -1338,15 +1390,79 @@ private fun SecurityDialog(onDismiss: () -> Unit) {
     )
 }
 
+/** One aligned fact: 20dp icon in a fixed column, text beside it. */
+@Composable
+private fun SheetPoint(iconRes: Int, text: String) {
+    val colors = LocalCadenceColors.current
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(20.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textPrimary,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SheetNote(text: String) {
+    val colors = LocalCadenceColors.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary
+    )
+}
+
+@Composable
+private fun SheetLabel(text: String) {
+    val colors = LocalCadenceColors.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = colors.textSecondary,
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun SecurityDialog(onDismiss: () -> Unit) {
+    CadenceSheet(
+        iconRes = CadenceIcons.Lock,
+        title = "Security",
+        onDismiss = onDismiss,
+        confirmLabel = "Got it",
+        onConfirm = onDismiss
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            SheetPoint(R.drawable.ic_lock, "API keys are encrypted with Android Keystore.")
+            SheetPoint(CadenceIcons.Mic, "Audio is wiped from memory after each take.")
+            SheetPoint(CadenceIcons.Local, "Password and PIN fields stay on your phone.")
+            SheetPoint(CadenceIcons.Groq, "No analytics. Audio goes straight to the engine you pick.")
+        }
+    }
+}
+
 @Composable
 private fun ApiKeyField(
     value: String,
     onValueChange: (String) -> Unit,
-    label: String,
-    placeholder: String,
     isKeyVisible: Boolean,
-    onToggleVisibility: () -> Unit,
-    onPaste: (String) -> Unit
+    onToggleVisibility: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalCadenceColors.current
@@ -1354,54 +1470,31 @@ private fun ApiKeyField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
-        placeholder = { Text(placeholder, color = colors.textMuted) },
+        placeholder = { Text("Paste your API key", color = colors.textMuted) },
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
         visualTransformation = if (isKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
         trailingIcon = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 4.dp)
-            ) {
-                Box(
+            if (value.isEmpty()) {
+                // Empty: one tap to paste. Filled: show / hide.
+                TextButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = clipboard?.primaryClip
+                        if (clip != null && clip.itemCount > 0) {
+                            val pasteText = clip.getItemAt(0).text?.toString()?.trim().orEmpty()
+                            if (pasteText.isNotBlank()) onValueChange(pasteText)
+                        }
+                    },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val clip = clipboard?.primaryClip
-                                if (clip != null && clip.itemCount > 0) {
-                                    val pasteText = clip.getItemAt(0).text?.toString()?.trim().orEmpty()
-                                    if (pasteText.isNotBlank()) {
-                                        onPaste(pasteText)
-                                    }
-                                }
-                            }
-                        )
-                        .semantics {
-                            contentDescription = "Paste API key from clipboard"
-                        }
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(end = 4.dp)
+                        .semantics { contentDescription = "Paste API key from clipboard" }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.surfaceContainerHigh)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Paste",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.accent
-                        )
-                    }
+                    Text("Paste", style = MaterialTheme.typography.labelLarge, color = colors.accent)
                 }
-
+            } else {
                 IconButton(
                     onClick = onToggleVisibility,
                     modifier = Modifier
@@ -1413,11 +1506,11 @@ private fun ApiKeyField(
                 ) {
                     Icon(
                         painter = painterResource(
-                            if (isKeyVisible) R.drawable.ic_visibility else R.drawable.ic_visibility_off
+                            if (isKeyVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
                         ),
                         contentDescription = null,
                         tint = colors.textSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1429,50 +1522,42 @@ private fun ApiKeyField(
             focusedBorderColor = colors.accent,
             unfocusedBorderColor = colors.borderSubtle,
             focusedContainerColor = colors.surfaceContainer,
-            unfocusedContainerColor = colors.surfaceContainer,
-            focusedLabelColor = colors.accent,
-            unfocusedLabelColor = colors.textSecondary
+            unfocusedContainerColor = colors.surfaceContainer
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "API key" }
     )
 }
 
+/** Text link with an arrow. Start-aligned so it lines up with the text above it. */
 @Composable
 private fun ExternalKeyLink(
     label: String,
-    url: String
+    url: String,
+    fill: Boolean = true
 ) {
     val context = LocalContext.current
     val colors = LocalCadenceColors.current
     Row(
         modifier = Modifier
-            .fillMaxWidth()
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = 48.dp)
-            .clip(CircleShape)
             .clickable(
                 role = Role.Button,
-                onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
+                onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             )
-            .semantics {
-                contentDescription = "$label, opens in browser"
-            }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .semantics(mergeDescendants = true) { contentDescription = "$label, opens in browser" }
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            color = colors.accent
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+        Text(text = label, style = MaterialTheme.typography.titleSmall, color = colors.accent)
         Icon(
             painter = painterResource(R.drawable.ic_open_in_new),
             contentDescription = null,
             tint = colors.accent,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(16.dp)
         )
     }
 }
@@ -1484,7 +1569,6 @@ private fun GeminiConfigDialog(
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit
 ) {
-    val colors = LocalCadenceColors.current
     var tempKey by remember { mutableStateOf(initialApiKey) }
     val modelOptions = remember {
         listOf(
@@ -1494,110 +1578,43 @@ private fun GeminiConfigDialog(
     }
     var tempModel by remember {
         mutableStateOf(
-            if (initialModelName == PreferencesManager.MODEL_FLASH_3_5) {
-                PreferencesManager.MODEL_FLASH_3_5
-            } else {
-                PreferencesManager.MODEL_TRANSCRIBE_3_5
-            }
+            if (initialModelName == PreferencesManager.MODEL_FLASH_3_5) PreferencesManager.MODEL_FLASH_3_5
+            else PreferencesManager.MODEL_TRANSCRIBE_3_5
         )
     }
     var isKeyVisible by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(28.dp)),
-        title = {
-            EnableDialogBlur()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    painter = painterResource(CadenceIcons.Gemini),
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
-                    Text(
-                        text = "Google Gemini",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "API key and model",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-            }
+    CadenceSheet(
+        iconRes = CadenceIcons.Gemini,
+        title = "Google Gemini",
+        onDismiss = onDismiss,
+        confirmLabel = "Save",
+        onConfirm = {
+            onSave(tempKey.trim(), tempModel)
+            onDismiss()
         },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Model",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-                )
-
-                DuskSegmentedRow(
-                    options = modelOptions,
-                    selected = modelOptions.first { it.first == tempModel },
-                    label = { it.second },
-                    groupLabel = "Gemini model",
-                    onSelect = { tempModel = it.first }
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                ApiKeyField(
-                    value = tempKey,
-                    onValueChange = { tempKey = it },
-                    label = "Gemini API key",
-                    placeholder = "Paste Gemini API key",
-                    isKeyVisible = isKeyVisible,
-                    onToggleVisibility = { isKeyVisible = !isKeyVisible },
-                    onPaste = { tempKey = it }
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "When active, each recording is sent directly to Google (Gemini API) using your key. Password fields never leave the phone.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                ExternalKeyLink(
-                    label = "Get a key at Google AI Studio",
-                    url = "https://aistudio.google.com/app/apikey"
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Cancel", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSave(tempKey, tempModel)
-                    onDismiss()
-                },
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Save", style = MaterialTheme.typography.titleMedium, color = colors.accent)
-            }
-        },
-        containerColor = colors.surfaceContainerLow,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp)
-    )
+        showCancel = true
+    ) {
+        SheetLabel("Model")
+        DuskSegmentedRow(
+            options = modelOptions,
+            selected = modelOptions.first { it.first == tempModel },
+            label = { it.second },
+            groupLabel = "Gemini model",
+            onSelect = { tempModel = it.first }
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        SheetLabel("API key")
+        ApiKeyField(
+            value = tempKey,
+            onValueChange = { tempKey = it },
+            isKeyVisible = isKeyVisible,
+            onToggleVisibility = { isKeyVisible = !isKeyVisible }
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        SheetNote("Audio goes straight to Google with your key.")
+        ExternalKeyLink(label = "Get a free key", url = "https://aistudio.google.com/app/apikey")
+    }
 }
 
 @Composable
@@ -1606,88 +1623,31 @@ private fun GroqConfigDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    val colors = LocalCadenceColors.current
     var tempKey by remember { mutableStateOf(initialApiKey) }
     var isKeyVisible by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(28.dp)),
-        title = {
-            EnableDialogBlur()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    painter = painterResource(CadenceIcons.Groq),
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
-                    Text(
-                        text = "Groq Cloud",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Whisper Turbo API key",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-            }
+    CadenceSheet(
+        iconRes = CadenceIcons.Groq,
+        title = "Groq Cloud",
+        onDismiss = onDismiss,
+        confirmLabel = "Save",
+        onConfirm = {
+            onSave(tempKey.trim())
+            onDismiss()
         },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                ApiKeyField(
-                    value = tempKey,
-                    onValueChange = { tempKey = it },
-                    label = "Groq API key",
-                    placeholder = "Paste Groq API key",
-                    isKeyVisible = isKeyVisible,
-                    onToggleVisibility = { isKeyVisible = !isKeyVisible },
-                    onPaste = { tempKey = it }
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "When active, each recording is sent directly to Groq using your key. Password fields never leave the phone.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                ExternalKeyLink(
-                    label = "Get a key at Groq Console",
-                    url = "https://console.groq.com/keys"
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Cancel", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSave(tempKey)
-                    onDismiss()
-                },
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Save", style = MaterialTheme.typography.titleMedium, color = colors.accent)
-            }
-        },
-        containerColor = colors.surfaceContainerLow,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp)
-    )
+        showCancel = true
+    ) {
+        SheetLabel("API key")
+        ApiKeyField(
+            value = tempKey,
+            onValueChange = { tempKey = it },
+            isKeyVisible = isKeyVisible,
+            onToggleVisibility = { isKeyVisible = !isKeyVisible }
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        SheetNote("Uses Whisper Turbo. Audio goes straight to Groq with your key.")
+        ExternalKeyLink(label = "Get a free key", url = "https://console.groq.com/keys")
+    }
 }
 
 @Composable
@@ -1708,208 +1668,151 @@ private fun OnDeviceConfigDialog(
     val isBusy = modelState is OnDeviceSttManager.ModelState.Downloading ||
         modelState is OnDeviceSttManager.ModelState.Extracting
 
-    AlertDialog(
-        onDismissRequest = { if (!isBusy) onDismiss() },
-        modifier = Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(28.dp)),
-        title = {
-            EnableDialogBlur()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    painter = painterResource(CadenceIcons.Local),
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
-                    Text(
-                        text = "On-device speech",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Vosk engine · Offline",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+    CadenceSheet(
+        iconRes = CadenceIcons.Local,
+        title = "On-device speech",
+        onDismiss = onDismiss,
+        confirmLabel = "Close",
+        onConfirm = onDismiss,
+        confirmEnabled = !isBusy,
+        dismissible = !isBusy
+    ) {
+        SheetNote("Works offline. Audio never leaves your phone.")
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainer)
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Transcribes speech offline on your phone without sending audio over the internet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
+                    text = "English model",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = colors.textPrimary
                 )
+                Text(
+                    text = when {
+                        currentInstalled -> "Installed · 40 MB"
+                        modelState is OnDeviceSttManager.ModelState.Extracting -> "Checking and unpacking…"
+                        modelState is OnDeviceSttManager.ModelState.Downloading -> "Downloading…"
+                        else -> "40 MB download"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (currentInstalled) colors.accent else colors.textSecondary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = colors.outlineSubtle, thickness = 1.dp)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Offline English model",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = when {
-                                currentInstalled -> "Installed (~40 MB)"
-                                modelState is OnDeviceSttManager.ModelState.Extracting -> "Verifying and unpacking…"
-                                modelState is OnDeviceSttManager.ModelState.Downloading -> "Downloading…"
-                                else -> "Not downloaded (~40 MB)"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (currentInstalled) colors.accent else colors.textSecondary,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                        )
-                    }
-
-                    if (currentInstalled) {
-                        IconButton(
-                            onClick = {
-                                manager.deleteModel()
-                                currentInstalled = false
-                                onModelInstalledChanged(false)
-                                modelState = OnDeviceSttManager.ModelState.NotInstalled
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.Button
-                                    contentDescription = "Delete offline model"
-                                }
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_delete),
-                                contentDescription = null,
-                                tint = colors.error,
-                                modifier = Modifier.size(20.dp)
-                            )
+            if (currentInstalled) {
+                IconButton(
+                    onClick = {
+                        manager.deleteModel()
+                        currentInstalled = false
+                        onModelInstalledChanged(false)
+                        modelState = OnDeviceSttManager.ModelState.NotInstalled
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "Delete offline model"
                         }
-                    } else if (!isBusy) {
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .background(colors.selectedPillBackground)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            manager.downloadAndInstallModel { state ->
-                                                modelState = state
-                                                if (state is OnDeviceSttManager.ModelState.Ready) {
-                                                    currentInstalled = true
-                                                    onModelInstalledChanged(true)
-                                                }
-                                            }
-                                        }
-                                    }
-                                )
-                                .semantics {
-                                    contentDescription = "Download offline English model"
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_cloud_download),
-                                contentDescription = null,
-                                tint = colors.selectedPillText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (modelState is OnDeviceSttManager.ModelState.Error) "Retry" else "Download",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.selectedPillText
-                            )
-                        }
-                    }
-                }
-
-                when (val state = modelState) {
-                    is OnDeviceSttManager.ModelState.Downloading -> {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LinearProgressIndicator(
-                            progress = { if (state.progressPercent > 0) state.progressPercent / 100f else 0.02f },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colors.accent,
-                            trackColor = colors.surfaceContainerHigh
-                        )
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "%d%% (%.1f / %.1f MB)",
-                                state.progressPercent,
-                                state.downloadedMb,
-                                state.totalMb
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = colors.textMuted,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
-                    is OnDeviceSttManager.ModelState.Extracting -> {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colors.accent,
-                            trackColor = colors.surfaceContainerHigh
-                        )
-                    }
-                    is OnDeviceSttManager.ModelState.Error -> {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = state.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.error,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                        )
-                    }
-                    else -> Unit
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        painter = painterResource(CadenceIcons.Lock),
+                        painter = painterResource(R.drawable.ic_delete),
                         contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(16.dp)
+                        tint = colors.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else if (!isBusy) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(CircleShape)
+                        .background(colors.selectedPillBackground)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                coroutineScope.launch {
+                                    manager.downloadAndInstallModel { state ->
+                                        modelState = state
+                                        if (state is OnDeviceSttManager.ModelState.Ready) {
+                                            currentInstalled = true
+                                            onModelInstalledChanged(true)
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Download offline English model"
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_cloud_download),
+                        contentDescription = null,
+                        tint = colors.selectedPillText,
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Audio stays on this phone.",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
-                        color = colors.textSecondary
+                        text = if (modelState is OnDeviceSttManager.ModelState.Error) "Retry" else "Download",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.selectedPillText
                     )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isBusy,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Close", style = MaterialTheme.typography.titleMedium, color = colors.accent)
+        }
+
+        when (val state = modelState) {
+            is OnDeviceSttManager.ModelState.Downloading -> {
+                Spacer(modifier = Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    progress = { if (state.progressPercent > 0) state.progressPercent / 100f else 0.02f },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accent,
+                    trackColor = colors.surfaceContainerHigh
+                )
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "%d%% · %.1f of %.1f MB",
+                        state.progressPercent,
+                        state.downloadedMb,
+                        state.totalMb
+                    ),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
-        },
-        containerColor = colors.surfaceContainerLow,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(28.dp)
-    )
+            is OnDeviceSttManager.ModelState.Extracting -> {
+                Spacer(modifier = Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accent,
+                    trackColor = colors.surfaceContainerHigh
+                )
+            }
+            is OnDeviceSttManager.ModelState.Error -> {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = state.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
+            else -> Unit
+        }
+    }
 }

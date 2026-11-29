@@ -25,7 +25,9 @@ Built on Google's [Gemini AI visual design](https://design.google/library/gemini
 | Dark board / keys | `#121218` / `#25252F` | Keyboard surface / round keys |
 | Light board / keys | `#FBFAFE` / `#EAE8F2` | Same, light |
 
-Distinct from Google's four brand colours on purpose. Light and dark are equal first-class themes; the keyboard follows the Settings theme choice (System / Light / Dark).
+Distinct from Google's four brand colours on purpose. Light and dark are equal first-class themes; the keyboard follows the Settings theme choice (System / Light / Dark), picked from the half-circle icon in the Settings header.
+
+Settings sheets (security, engine setup) blur the page behind them (Compose `Modifier.blur`, Android 12+; plain dim below) and share one layout: icon + title, short labels, one note line, start-aligned link. This applies to the Settings activity only; the IME window never blurs or dims.
 
 ## 3. Voice board
 

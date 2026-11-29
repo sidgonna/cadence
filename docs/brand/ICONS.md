@@ -26,10 +26,10 @@ Based on Material 3's icon guidance (24 dp grid, 2 dp padding, consistent stroke
 | Dots | Zero-length strokes (round cap = perfect 2 px dot) |
 | Colour | White in the file; tinted at runtime (`Icon(tint = …)`), so one file serves light and dark |
 
-## 3. The set (23)
+## 3. The set (24)
 
 Board: Speak, Stop, Cancel, Undo, Redo, Delete, Enter, Switch keyboard, Open options.
-Options and Settings: Selected, Done, Private field, Settings (sliders, not a gear: simpler at 20 px), Smart / Gemini (soft 4-point spark), Groq (bolt), On phone (phone outline, replaces the old chip icon), Translate, Download model, Remove, Open link, Show key, Hide key, Keyboard.
+Options and Settings: Selected, Done, Private field, Theme (half-filled circle: System / Light / Dark), Settings (sliders, not a gear: simpler at 20 px), Smart / Gemini (soft 4-point spark), Groq (bolt), On phone (phone outline, replaces the old chip icon), Translate, Download model, Remove, Open link, Show key, Hide key, Keyboard.
 
 Decisions worth knowing:
 - **Mic** is a capsule with an open arc, echoing the logo's open C.
