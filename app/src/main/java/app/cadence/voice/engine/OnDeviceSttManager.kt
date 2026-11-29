@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +48,12 @@ class OnDeviceSttManager(private val context: Context) {
         @Volatile
         private var downloadJob: Job? = null
         private val _downloadState = MutableStateFlow<ModelState?>(null)
+        // Bumped on every start/cancel. A download only publishes state while its own
+        // generation is current, so a late progress tick from a cancelled job (still
+        // blocked in read()) can't overwrite the state the cancel just set.
+        private val stateLock = Any()
+        private var downloadGeneration = 0
+        private const val MAX_ATTEMPTS = 3
     }
 
     /** Latest download/install state, or null when no download has run in this process. */
@@ -58,20 +65,34 @@ class OnDeviceSttManager(private val context: Context) {
     fun startDownload() {
         synchronized(modelLock) {
             if (downloadJob?.isActive == true) return
-            _downloadState.value = ModelState.Downloading(0, 0f, 0f)
+            val generation = synchronized(stateLock) {
+                downloadGeneration++
+                _downloadState.value = ModelState.Downloading(0, 0f, 0f)
+                downloadGeneration
+            }
             downloadJob = downloadScope.launch {
-                downloadAndInstallModel { _downloadState.value = it }
+                downloadAndInstallModel { state ->
+                    synchronized(stateLock) {
+                        if (generation == downloadGeneration) _downloadState.value = state
+                    }
+                }
             }
         }
     }
 
     /** Stops a running download and removes partial files. */
     fun cancelDownload() {
-        downloadJob?.cancel()
+        val job = downloadJob
         downloadJob = null
+        synchronized(stateLock) {
+            downloadGeneration++
+            _downloadState.value = if (isModelInstalled()) ModelState.Ready else ModelState.NotInstalled
+        }
+        job?.cancel()
+        // The cancelled job deletes its own partial files when it unwinds; clean up here too
+        // in case it never started writing.
         File(context.cacheDir, "vosk_model_temp.zip").delete()
         File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()
-        _downloadState.value = if (isModelInstalled()) ModelState.Ready else ModelState.NotInstalled
     }
 
     private val modelDir: File by lazy {
@@ -202,47 +223,60 @@ class OnDeviceSttManager(private val context: Context) {
         stagingDir.deleteRecursively()
 
         try {
-            val request = Request.Builder().url(MODEL_DOWNLOAD_URL).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    onProgress(ModelState.Error("Download failed: HTTP ${response.code}"))
-                    return@withContext false
-                }
-                val body = response.body ?: run {
-                    onProgress(ModelState.Error("Empty response from server"))
-                    return@withContext false
-                }
-                val totalBytes = body.contentLength()
-                if (totalBytes > MAX_DOWNLOAD_BYTES) {
-                    onProgress(ModelState.Error("Unexpected model size"))
-                    return@withContext false
-                }
-                body.byteStream().use { input ->
-                    FileOutputStream(tempZipFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var totalRead = 0L
-                        var lastUpdate = 0L
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            totalRead += n
-                            if (totalRead > MAX_DOWNLOAD_BYTES) throw java.io.IOException("Download too large")
-                            output.write(buffer, 0, n)
-                            val now = System.currentTimeMillis()
-                            if (now - lastUpdate > 150) {
-                                val percent = if (totalBytes > 0) ((totalRead * 100) / totalBytes).toInt() else -1
-                                onProgress(
-                                    ModelState.Downloading(
-                                        percent,
-                                        totalRead / (1024f * 1024f),
-                                        totalBytes / (1024f * 1024f)
-                                    )
-                                )
-                                lastUpdate = now
+            // A network switch (Wi-Fi to mobile) can drop the connection mid-download.
+            // Retry from the start a couple of times before giving up.
+            var attempt = 0
+            while (true) {
+                attempt++
+                try {
+                    val request = Request.Builder().url(MODEL_DOWNLOAD_URL).build()
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            onProgress(ModelState.Error("Download failed: HTTP ${response.code}"))
+                            return@withContext false
+                        }
+                        val body = response.body ?: run {
+                            onProgress(ModelState.Error("Empty response from server"))
+                            return@withContext false
+                        }
+                        val totalBytes = body.contentLength()
+                        if (totalBytes > MAX_DOWNLOAD_BYTES) {
+                            onProgress(ModelState.Error("Unexpected model size"))
+                            return@withContext false
+                        }
+                        body.byteStream().use { input ->
+                            FileOutputStream(tempZipFile).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                var totalRead = 0L
+                                var lastUpdate = 0L
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    totalRead += n
+                                    if (totalRead > MAX_DOWNLOAD_BYTES) throw java.io.IOException("Download too large")
+                                    output.write(buffer, 0, n)
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUpdate > 150) {
+                                        val percent = if (totalBytes > 0) ((totalRead * 100) / totalBytes).toInt() else -1
+                                        onProgress(
+                                            ModelState.Downloading(
+                                                percent,
+                                                totalRead / (1024f * 1024f),
+                                                totalBytes / (1024f * 1024f)
+                                            )
+                                        )
+                                        lastUpdate = now
+                                    }
+                                }
                             }
                         }
                     }
+                    break
+                } catch (e: java.io.IOException) {
+                    if (attempt >= MAX_ATTEMPTS || e.message == "Download too large") throw e
+                    tempZipFile.delete()
+                    delay(2000L * attempt)
                 }
             }
 
@@ -330,9 +364,13 @@ class OnDeviceSttManager(private val context: Context) {
      * Deletes the local on-device model to reclaim storage.
      */
     fun deleteModel(): Boolean {
-        downloadJob?.cancel()
+        val job = downloadJob
         downloadJob = null
-        _downloadState.value = ModelState.NotInstalled
+        synchronized(stateLock) {
+            downloadGeneration++
+            _downloadState.value = ModelState.NotInstalled
+        }
+        job?.cancel()
         closeSharedModel()
         File(context.cacheDir, "vosk_model_temp.zip").delete()
         File(context.filesDir, "$MODEL_DIR_NAME.staging").deleteRecursively()
