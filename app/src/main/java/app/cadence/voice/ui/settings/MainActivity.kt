@@ -1428,6 +1428,44 @@ private fun SheetNote(text: String) {
     )
 }
 
+/** "API key" label with a compact "Get a key" link on the same line. */
+@Composable
+private fun KeyLabelRow(url: String) {
+    val colors = LocalCadenceColors.current
+    val context = LocalContext.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "API key",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.textSecondary
+        )
+        Row(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                )
+                .semantics(mergeDescendants = true) { contentDescription = "Get a free API key, opens in browser" }
+                .padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Get a key", style = MaterialTheme.typography.labelLarge, color = colors.accent)
+            Icon(
+                painter = painterResource(R.drawable.ic_open_in_new),
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun SheetLabel(text: String) {
     val colors = LocalCadenceColors.current
@@ -1449,7 +1487,7 @@ private fun SecurityDialog(onDismiss: () -> Unit) {
         onConfirm = onDismiss
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            SheetPoint(R.drawable.ic_lock, "API keys are encrypted with Android Keystore.")
+            SheetPoint(R.drawable.ic_visibility_off, "API keys are encrypted with Android Keystore.")
             SheetPoint(CadenceIcons.Mic, "Audio is wiped from memory after each take.")
             SheetPoint(CadenceIcons.Local, "Password and PIN fields stay on your phone.")
             SheetPoint(CadenceIcons.Groq, "No analytics. Audio goes straight to the engine you pick.")
@@ -1603,8 +1641,8 @@ private fun GeminiConfigDialog(
             groupLabel = "Gemini model",
             onSelect = { tempModel = it.first }
         )
-        Spacer(modifier = Modifier.height(20.dp))
-        SheetLabel("API key")
+        Spacer(modifier = Modifier.height(8.dp))
+        KeyLabelRow(url = "https://aistudio.google.com/app/apikey")
         ApiKeyField(
             value = tempKey,
             onValueChange = { tempKey = it },
@@ -1613,7 +1651,6 @@ private fun GeminiConfigDialog(
         )
         Spacer(modifier = Modifier.height(10.dp))
         SheetNote("Audio goes straight to Google with your key.")
-        ExternalKeyLink(label = "Get a free key", url = "https://aistudio.google.com/app/apikey")
     }
 }
 
@@ -1637,7 +1674,7 @@ private fun GroqConfigDialog(
         },
         showCancel = true
     ) {
-        SheetLabel("API key")
+        KeyLabelRow(url = "https://console.groq.com/keys")
         ApiKeyField(
             value = tempKey,
             onValueChange = { tempKey = it },
@@ -1646,7 +1683,6 @@ private fun GroqConfigDialog(
         )
         Spacer(modifier = Modifier.height(10.dp))
         SheetNote("Uses Whisper Turbo. Audio goes straight to Groq with your key.")
-        ExternalKeyLink(label = "Get a free key", url = "https://console.groq.com/keys")
     }
 }
 
