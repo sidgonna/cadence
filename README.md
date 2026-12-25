@@ -45,7 +45,7 @@ Requirements: JDK 17, Android SDK 34.
 Signed release: create `keystore.properties` in the repo root (never commit it):
 
 ```properties
-storeFile=../cadence-release.jks
+storeFile=cadence-release.jks
 storePassword=...
 keyAlias=cadence
 keyPassword=...

@@ -27,3 +27,6 @@ audit_screenshots/flows/*.xml
 keystore.properties
 *.jks
 *.keystore
+
+# QA screenshots and test builds, kept on this laptop only
+cadence-qa/
